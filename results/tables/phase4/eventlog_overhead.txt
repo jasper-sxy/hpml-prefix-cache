@@ -1,0 +1,20 @@
+
+=== oneoff30_lru_r8
+                     log off    log on   change
+  goodput req/s        7.771     7.771    +0.0%
+  SLO attainment      0.9794    0.9794    +0.0%
+  TTFT p50 ms         107.69     108.7    +0.9%
+  TTFT p99 ms         348.93    350.28    +0.4%
+  TPOT p50 ms          17.05     17.07    +0.1%
+  TPOT p99 ms          31.47     31.56    +0.3%
+  token hit rate      0.3162    0.3162    +0.0%
+
+=== stable_lru_r12
+                     log off    log on   change
+  goodput req/s       11.589    11.589    +0.0%
+  SLO attainment      0.9803    0.9803    +0.0%
+  TTFT p50 ms         107.86    108.27    +0.4%
+  TTFT p99 ms         373.13     372.2    -0.2%
+  TPOT p50 ms           18.1      18.2    +0.6%
+  TPOT p99 ms          30.45     30.75    +1.0%
+  token hit rate      0.5635    0.5636    +0.0%

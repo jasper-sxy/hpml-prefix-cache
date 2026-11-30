@@ -6,7 +6,8 @@ overrides any of them.
 
 Keys: `model`, `num_gpu_blocks`, `prefix_caching`, `policy` (exported as `KV_EVICT_POLICY`,
 used from Phase 6), `max_model_len`, `max_num_seqs`, `block_size`, `seed`, `port`, `repeats`,
-`sample_interval`, `slo_ttft_ms`, `slo_tpot_ms`, `extra_server_args`, `env`, `trace`, `label`.
+`sample_interval`, `slo_ttft_ms`, `slo_tpot_ms`, `extra_server_args`, `env`, `trace`, `label`,
+`event_log` (Phase 4: when true, the server writes the block event log to `<run_dir>/kv_events.tsv`).
 
 | File | Experiment |
 |---|---|
@@ -21,3 +22,4 @@ used from Phase 6), `max_model_len`, `max_num_seqs`, `block_size`, `seed`, `port
 | `phase3_sensitivity_b1600.yaml` | alpha 0.6 / 1.2 and prefix 512 / 2048, stable and 30% one-off, 1600 blocks |
 | `phase3_sensitivity_b1600_fill.yaml` | extra rates so that every sensitivity curve has a knee |
 | `phase3_profile_b1600.yaml` | 7 profiling runs with vLLM's per-iteration log (Phase 3.4) |
+| `phase4_eventlog_b1600.yaml` | block event log on stable, 30% one-off and drift at their busy rates, plus two runs with the log off to measure its overhead (Phase 4.3) |

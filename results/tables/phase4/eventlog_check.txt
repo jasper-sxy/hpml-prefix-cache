@@ -1,0 +1,39 @@
+
+=== drift_lru_r12_log_rep0_20261130-105242  (42.8 MB, 307.6 s)
+  checks: ALL PASS  {'queries_match_metrics': True, 'hits_match_metrics': True, 'per_request_hits_match': True, 'evictions_match_registrations': True}
+    log vs /metrics: queries 3704284 vs 3704284.0, hits 2088384 vs 2088384.0
+    requests 3554, hit mismatches 0, unmatched evictions 0, preempted admissions 5
+  token hit rate 0.5638  events {'A': 117488, 'C': 113961, 'E': 112371, 'F': 161410, 'H': 130846, 'Q': 3559}
+  hits on free blocks 44474, on blocks in use 86372, duplicate registrations 2509
+  evicted prompt   99020: never hit 0.6681, recomputed later 0.9574 (1516768 tokens), comeback gap s {'p10': 0.629, 'p50': 5.852, 'p90': 27.588}
+         came back later: 0.9531 of 65972 never hit, 0.9713 of 32860 hit at least once
+  evicted output   13351: never hit 0.9999, recomputed later 0.6576 (140464 tokens), comeback gap s {'p10': 1.423, 'p50': 14.585, 'p90': 80.793}
+         came back later: 0.7948 of 11045 never hit, 0.0 of 1 hit at least once
+  missed prompt tokens 1615900  free-queue survival s {'p10': 0.632, 'p50': 1.744, 'p90': 2.953}
+  evicted prompt position {'p50': 33.0, 'first_block_frac': 0.015}
+
+=== oneoff30_lru_r8_log_rep0_20261130-104032  (35.4 MB, 310.0 s)
+  checks: ALL PASS  {'queries_match_metrics': True, 'hits_match_metrics': True, 'per_request_hits_match': True, 'evictions_match_registrations': True}
+    log vs /metrics: queries 2484783 vs 2484783.0, hits 785760 vs 785760.0
+    requests 2384, hit mismatches 0, unmatched evictions 0, preempted admissions 0
+  token hit rate 0.3162  events {'A': 117233, 'C': 114881, 'E': 113286, 'F': 141035, 'H': 49110, 'Q': 2384}
+  hits on free blocks 24007, on blocks in use 25103, duplicate registrations 703
+  evicted prompt  104365: never hit 0.8479, recomputed later 0.5291 (883552 tokens), comeback gap s {'p10': 1.338, 'p50': 9.296, 'p90': 48.5}
+         came back later: 0.4516 of 88430 never hit, 0.9631 of 15875 hit at least once
+  evicted output    8921: never hit 1.0, recomputed later 0.4491 (64096 tokens), comeback gap s {'p10': 2.166, 'p50': 20.393, 'p90': 101.399}
+         came back later: 0.4836 of 8283 never hit, None of 0 hit at least once
+  missed prompt tokens 1699023  free-queue survival s {'p10': 1.072, 'p50': 2.253, 'p90': 3.757}
+  evicted prompt position {'p50': 32.0, 'first_block_frac': 0.0152}
+
+=== stable_lru_r12_log_rep0_20261130-102819  (42.7 MB, 307.7 s)
+  checks: ALL PASS  {'queries_match_metrics': True, 'hits_match_metrics': True, 'per_request_hits_match': True, 'evictions_match_registrations': True}
+    log vs /metrics: queries 3704255 vs 3704255.0, hits 2087536 vs 2087536.0
+    requests 3554, hit mismatches 0, unmatched evictions 0, preempted admissions 3
+  token hit rate 0.5636  events {'A': 117538, 'C': 114000, 'E': 112419, 'F': 160865, 'H': 130664, 'Q': 3557}
+  hits on free blocks 44227, on blocks in use 86437, duplicate registrations 2414
+  evicted prompt   99064: never hit 0.6689, recomputed later 0.9575 (1517648 tokens), comeback gap s {'p10': 0.634, 'p50': 5.773, 'p90': 27.522}
+         came back later: 0.9533 of 66078 never hit, 0.9715 of 32798 hit at least once
+  evicted output   13355: never hit 1.0, recomputed later 0.6697 (143104 tokens), comeback gap s {'p10': 1.407, 'p50': 15.108, 'p90': 78.94}
+         came back later: 0.8032 of 11135 never hit, None of 0 hit at least once
+  missed prompt tokens 1616719  free-queue survival s {'p10': 0.653, 'p50': 1.746, 'p90': 2.948}
+  evicted prompt position {'p50': 33.0, 'first_block_frac': 0.015}

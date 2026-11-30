@@ -44,6 +44,7 @@ DEFAULTS = {
     "slo_tpot_ms": 35.0,   # frozen in Phase 3.1: ~3x low-load, cache-off median TPOT
     "extra_server_args": [],
     "env": {},
+    "event_log": False,  # Phase 4: KV_EVENT_LOG=<run_dir>/kv_events.tsv
     "startup_timeout_s": 900,
 }
 
@@ -66,13 +67,17 @@ def server_cmd(c):
     return cmd + [str(x) for x in c["extra_server_args"]]
 
 
-def server_env(c):
+def server_env(c, run_dir=None):
     env = dict(os.environ)
     for k in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY"):
         env.pop(k, None)  # the server only talks to localhost
     env["VLLM_USE_FLASHINFER_SAMPLER"] = "0"  # system nvcc is too old for FlashInfer's JIT
     env["KV_EVICT_POLICY"] = str(c["policy"])
     env.update({k: str(v) for k, v in c["env"].items()})
+    if c.get("event_log") and run_dir:
+        env["KV_EVENT_LOG"] = os.path.join(os.path.abspath(run_dir), "kv_events.tsv")
+    else:
+        env.pop("KV_EVENT_LOG", None)  # never inherit it from the shell by accident
     return env
 
 
@@ -213,7 +218,7 @@ def run_one(exp_name, exp_dir, c, rep):
     stop_all_servers()
     print(f"\n=== {c['label']} rep{rep} -> {run_dir}\n    {' '.join(cmd)}", flush=True)
     log = open(os.path.join(run_dir, "server.log"), "w")
-    proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, env=server_env(c),
+    proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, env=server_env(c, run_dir),
                             start_new_session=True)  # own process group, see stop_server()
     try:
         err = wait_healthy(proc, c["port"], c["startup_timeout_s"])

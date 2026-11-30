@@ -10,7 +10,8 @@ improves goodput over vLLM's native LRU eviction.
       one-click runner, W&B upload
 - [ ] Phase 3: SLO calibration (3.1), one-off traffic (3.2), load sweeps (3.3), profiling (3.4) and
       correctness baseline (3.5) done; team checkpoint (3.6) open
-- [ ] Phase 4: instrument vLLM's eviction path (block event log)
+- [x] Phase 4: eviction path read (notes), opt-in block event log in our fork, checked
+      against /metrics, overhead below 1%
 - [ ] Phase 5: offline simulator and policy selection
 - [ ] Phase 6: implement the policy in vLLM, tests, overhead measurement
 - [ ] Phase 7: held-out experiments and cross-model validation
@@ -248,6 +249,49 @@ off, one request at a time. `client/replay.py` now records every run's generated
   about +-1 point), no more early divergences, SQuAD accuracy about 78%; unit tests of the block
   pool remain the main correctness check.
 
+### Phase 4: block event log
+How vLLM evicts prefix-cache blocks is written up in
+[`docs/vllm_eviction_notes.md`](docs/vllm_eviction_notes.md). Our fork now has an opt-in block
+event log (`KV_EVENT_LOG`, off by default; format and tools in [`eventlog/`](eventlog/README.md)).
+Runs: 1600 blocks, native LRU, busy rates from Phase 3 (`configs/phase4_eventlog_b1600.yaml`).
+
+- The log is complete: in all three runs (about 9,500 requests) prompt and hit tokens summed from
+  the log equal `/metrics` exactly, every request's hit tokens equal 16 x its block hits, and every
+  evicted hash matches its registration.
+- Overhead is below 1%: goodput is identical with the log on and off (7.771 and 11.589 req/s),
+  latency percentiles change by -0.2% to +1.0%. A 300 s run writes about 43 MB.
+
+| | stable, 12 req/s | 30% one-off, 8 req/s | drift, 12 req/s |
+|---|---|---|---|
+| token hit rate | 56.4% | 31.6% | 56.4% |
+| hits on blocks still in use by another request | 66% | 51% | 66% |
+| missed prompt tokens that had been cached, then evicted | 94% | 52% | 94% |
+| evicted prompt blocks needed again later | 96% | 53% | 96% |
+| ... of those never hit while cached | 95% | 45% | 95% |
+| ... of those hit at least once | 97% | 96% | 97% |
+| median time a freed block survives in the free queue | 1.7 s | 2.3 s | 1.7 s |
+| median time until evicted content is needed again | 5.8 s | 9.3 s | 5.9 s |
+
+- LRU forgets within about 2 s, but content is needed again after about 6 s. In the stable trace
+  almost every miss is content we had and lost (only about 6% are first accesses of the 100 dev
+  documents), and almost everything LRU evicts comes back: choosing a different victim has
+  little to gain there.
+- With 30% one-off traffic, 47% of evicted prompt blocks never come back, and a hit while cached
+  separates them well: 96% of blocks hit at least once come back, against 45% of never-hit
+  blocks. This supports the segmented LRU planned for Phase 6 (evict never-hit blocks first);
+  the 45% that do come back is the cost, so the protected share is tuned in the Phase 5
+  simulator.
+- Two thirds of the hits in the stable trace are on blocks another request is still using, which
+  no eviction policy can affect; a policy only acts on the hits from the free queue and on the
+  misses.
+- Drift behaves like the stable trace: a 2 s memory follows a new popularity ranking at once,
+  as Phase 3 found.
+- Tails go first: the median evicted prompt block is block 33 of a 64-block document; first
+  blocks are 1.5% of evictions.
+- Generated tokens are cached too (12% of evictions in the stable run) and are never hit in our
+  single-turn workload. We note this but do not build the policy on it, since multi-turn chat
+  reuses them.
+
 ## Repository layout
 | Path | Content | Phase |
 |---|---|---|
@@ -256,6 +300,8 @@ off, one request at a time. `client/replay.py` now records every run's generated
 | `client/` | replay client, metrics, timeline plot, experiment runner, W&B uploader | 2 |
 | `configs/` | experiment configs (YAML) | 2+ |
 | `profiling/` | profiling scripts and results ([README](profiling/README.md)) | 3 |
+| `docs/` | notes for the team (how vLLM evicts prefix-cache blocks) | 4 |
+| `eventlog/` | block event log analysis and overhead check ([README](eventlog/README.md)) | 4 |
 | `eval/` | correctness and quality checks | 3, 7 |
 | `sim/` | offline eviction simulator | 5 |
 | `results/` | summary tables and figures (raw runs are not in git) | 3+ |

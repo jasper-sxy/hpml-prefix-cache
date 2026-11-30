@@ -1,3 +1,33 @@
 # sim/  (Phase 5)
-Offline cache simulator: replays block-access logs and compares LRU, LFU, decayed frequency, cost-aware scores, and the Belady upper bound.
-Status: TODO
+
+Offline prefix-cache simulator. It replays the request timeline recorded in a Phase 4 block
+event log (`kv_events.tsv`) with a chosen eviction policy, using the same rules as vLLM's block
+pool. One replay of a 300 s run takes seconds on a CPU, so policies and parameters can be
+compared before anything runs on the GPU.
+
+| File | Content |
+|---|---|
+| `logtrace.py` | event log -> replayable trace: per admission, the prompt's block hashes, when it was admitted, when it needed extra blocks, the hashes of its decode blocks, when it freed its blocks |
+| `policies.py` | eviction policies; each one only orders the free blocks |
+| `simulate.py` | the simulator and its command line |
+| `test_simulate.py` | replays vLLM's `test_evict` scenario as a hand-written log |
+
+## What is replayed and what is decided
+
+Kept from the real run: admission and release times, prompt block hashes, decode growth.
+Decided by the simulator: how many prompt blocks hit at admission and which blocks are
+evicted. The rules follow vLLM (see `docs/vllm_eviction_notes.md`): the lookup stops at the
+first miss and covers at most `(n_tokens - 1) // 16` blocks; blocks in use are never evicted;
+a finished request frees its blocks last-to-first, cached ones to the policy and empty ones to
+the front.
+
+Limitation: timing is fixed. A policy that hits more would finish requests earlier in reality;
+the simulator does not model that, so it ranks policies by hit rate, and goodput is measured on
+the GPU (Phases 6 and 7).
+
+## Usage
+
+    python -m pytest -q sim/test_simulate.py
+    python sim/simulate.py results/raw/phase4_eventlog_b1600/*_log_* --blocks 1600
+
+With `--policy lru`, the replay must reproduce the real run's hits (Phase 5.1 check).

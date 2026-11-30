@@ -1,0 +1,188 @@
+"""Offline prefix-cache simulator (Phase 5).
+
+Replays the request timeline of a Phase 4 event log with a chosen eviction
+policy and the same rules as vLLM's block pool:
+
+  - a lookup walks the prompt's block hashes from the first one and stops at
+    the first miss; at most (n_tokens - 1) // 16 blocks can hit;
+  - hit blocks are taken out of the free set (ref_cnt += 1) and cannot be evicted;
+  - new data takes a block chosen by the policy; if that block still holds a
+    hash, the hash is evicted;
+  - full blocks are registered (hash -> block) when allocated;
+  - a finished request frees its blocks last-to-first; blocks with a hash go
+    to the policy (append_n), blocks without one to the front (prepend_n).
+
+Admission and release times come from the real run, so with LRU the replay
+should reproduce vLLM's hits; other policies change hits but not timing.
+
+    python sim/simulate.py results/raw/phase4_eventlog_b1600/stable_lru_r12_log_*/kv_events.tsv
+"""
+import argparse
+import collections
+import glob
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import logtrace  # noqa: E402
+import policies  # noqa: E402
+
+
+class Simulator:
+    def __init__(self, num_gpu_blocks, policy, block_size=16):
+        self.bs = block_size
+        self.policy = policy
+        self.n = num_gpu_blocks - 1          # block 0 is vLLM's reserved null block
+        self.hash = [None] * (self.n + 1)
+        self.ref = [0] * (self.n + 1)
+        self.table = {}                      # hash -> {block: None}, insertion order
+        policy.init(list(range(1, self.n + 1)))
+        self.stats = collections.Counter()
+
+    # --- block pool primitives -------------------------------------------------
+    def _alloc(self):
+        if len(self.policy) == 0:
+            # vLLM would have delayed the request; we keep going and count it
+            self.stats["overflow_blocks"] += 1
+            self.hash.append(None)
+            self.ref.append(0)
+            b = len(self.hash) - 1
+        else:
+            b = self.policy.pop()
+            h = self.hash[b]
+            if h is not None:
+                holders = self.table[h]
+                del holders[b]
+                if not holders:
+                    del self.table[h]
+                self.hash[b] = None
+                self.stats["evictions"] += 1
+        self.ref[b] = 1
+        self.policy.on_alloc(b)
+        return b
+
+    def _register(self, b, h):
+        self.hash[b] = h
+        self.table.setdefault(h, {})[b] = None
+
+    def _touch(self, b):
+        if self.ref[b] == 0:
+            self.policy.remove(b)
+            self.stats["hits_from_free"] += 1
+        else:
+            self.stats["hits_in_use"] += 1
+        self.ref[b] += 1
+        self.policy.on_hit(b)
+
+    # --- replay ------------------------------------------------------------------
+    def run(self, lives, actions):
+        blocks = [None] * len(lives)    # per life: its blocks in token order
+        unhashed = [None] * len(lives)  # per life: extra blocks still without a hash
+        k_sim = [0] * len(lives)
+        st = self.stats
+        for _, kind, li, arg in actions:
+            life = lives[li]
+            if kind == "admit":
+                k = 0
+                kmax = min(life.max_hit_blocks, len(life.chain))
+                while k < kmax and life.chain[k] in self.table:
+                    k += 1
+                mine = []
+                for pos in range(k):
+                    b = next(iter(self.table[life.chain[pos]]))
+                    self._touch(b)
+                    mine.append(b)
+                # prompt blocks that hit in the real run but miss here are
+                # computed at admission
+                for pos in range(k, life.log_hit_blocks):
+                    b = self._alloc()
+                    self._register(b, life.chain[pos])
+                    mine.append(b)
+                    st["extra_prompt_blocks"] += 1
+                blocks[li], unhashed[li], k_sim[li] = mine, [], k
+                if not life.preempted:
+                    st["queries"] += life.n_tokens
+                    st["hits"] += k * self.bs
+                    st["log_hits"] += life.log_hit_tokens
+                st["lives"] += 1
+                if k != life.log_hit_blocks:
+                    st["lives_hit_differs"] += 1
+            elif kind == "prompt":
+                if arg < k_sim[li]:
+                    continue  # hit here, so no allocation
+                b = self._alloc()
+                self._register(b, life.chain[arg])
+                blocks[li].append(b)
+            elif kind == "extra":
+                b = self._alloc()
+                blocks[li].append(b)
+                unhashed[li].append(b)
+            elif kind == "output":
+                if unhashed[li]:
+                    self._register(unhashed[li].pop(0), arg)
+                else:
+                    st["output_without_block"] += 1
+            elif kind == "free":
+                first, last = [], []
+                for b in reversed(blocks[li]):
+                    self.ref[b] -= 1
+                    if self.ref[b] == 0:
+                        (last if self.hash[b] is not None else first).append(b)
+                self.policy.prepend_n(first)
+                self.policy.append_n(last)
+                blocks[li] = unhashed[li] = None
+        return self.summary()
+
+    def summary(self):
+        st = self.stats
+        q = st["queries"]
+        return {
+            "policy": self.policy.name,
+            "blocks": self.n + 1,
+            "token_hit_rate": round(st["hits"] / q, 4) if q else None,
+            "log_token_hit_rate": round(st["log_hits"] / q, 4) if q else None,
+            "hit_tokens": st["hits"],
+            "log_hit_tokens": st["log_hits"],
+            "saved_prefill_tokens_vs_log": st["hits"] - st["log_hits"],
+            "evictions": st["evictions"],
+            "hits_from_free": st["hits_from_free"],
+            "hits_in_use": st["hits_in_use"],
+            "lives": st["lives"],
+            "lives_hit_differs": st["lives_hit_differs"],
+            "overflow_blocks": st["overflow_blocks"],
+            "output_without_block": st["output_without_block"],
+        }
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("logs", nargs="+", help="kv_events.tsv files or run directories")
+    p.add_argument("--blocks", type=int, default=1600, help="num_gpu_blocks of the run")
+    p.add_argument("--policy", default="lru", choices=sorted(policies.POLICIES))
+    p.add_argument("--json", help="write all summaries to this file")
+    a = p.parse_args()
+    out = []
+    for path in a.logs:
+        if os.path.isdir(path):
+            path = os.path.join(path, "kv_events.tsv")
+        for f in sorted(glob.glob(path)):
+            lives, actions, problems = logtrace.load(f)
+            s = Simulator(a.blocks, policies.make(a.policy)).run(lives, actions)
+            s["log"] = os.path.basename(os.path.dirname(os.path.abspath(f)))
+            s["trace_problems"] = dict(problems)
+            out.append(s)
+            print(f"\n=== {s['log']}  policy={s['policy']} blocks={s['blocks']}")
+            print(f"  token hit rate: sim {s['token_hit_rate']}  vs real {s['log_token_hit_rate']}"
+                  f"  (hit tokens {s['hit_tokens']} vs {s['log_hit_tokens']})")
+            print(f"  lives {s['lives']}, hit differs in {s['lives_hit_differs']}; "
+                  f"evictions {s['evictions']}; hits from free {s['hits_from_free']}, in use {s['hits_in_use']}")
+            print(f"  overflow blocks {s['overflow_blocks']}, outputs without block "
+                  f"{s['output_without_block']}, trace problems {s['trace_problems']}")
+    if a.json:
+        with open(a.json, "w") as fh:
+            json.dump(out, fh, indent=2)
+
+
+if __name__ == "__main__":
+    main()

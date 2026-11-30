@@ -1,0 +1,15 @@
+
+=== drift_lru_r12_log_rep0_20261130-105242  policy=lru blocks=1600
+  token hit rate: sim 0.5638  vs real 0.5638  (hit tokens 2088384 vs 2088384)
+  lives 3559, hit differs in 0; evictions 112371; hits from free 44474, in use 86372
+  overflow blocks 0, outputs without block 0, trace problems {'life_without_free': 9}
+
+=== oneoff30_lru_r8_log_rep0_20261130-104032  policy=lru blocks=1600
+  token hit rate: sim 0.3162  vs real 0.3162  (hit tokens 785760 vs 785760)
+  lives 2384, hit differs in 0; evictions 113285; hits from free 24007, in use 25103
+  overflow blocks 0, outputs without block 0, trace problems {'life_without_free': 3}
+
+=== stable_lru_r12_log_rep0_20261130-102819  policy=lru blocks=1600
+  token hit rate: sim 0.5636  vs real 0.5636  (hit tokens 2087536 vs 2087536)
+  lives 3557, hit differs in 0; evictions 112418; hits from free 44227, in use 86437
+  overflow blocks 0, outputs without block 0, trace problems {'life_without_free': 17}

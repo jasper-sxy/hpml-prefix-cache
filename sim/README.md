@@ -8,7 +8,7 @@ compared before anything runs on the GPU.
 | File | Content |
 |---|---|
 | `logtrace.py` | event log -> replayable trace: per admission, the prompt's block hashes, when it was admitted, when it needed extra blocks, the hashes of its decode blocks, when it freed its blocks |
-| `policies.py` | eviction policies; each one only orders the free blocks |
+| `policies.py` | eviction policies; each one only orders the free blocks (interface at the top of the file) |
 | `simulate.py` | the simulator and its command line |
 | `test_simulate.py` | replays vLLM's `test_evict` scenario as a hand-written log |
 
@@ -25,9 +25,16 @@ Limitation: timing is fixed. A policy that hits more would finish requests earli
 the simulator does not model that, so it ranks policies by hit rate, and goodput is measured on
 the GPU (Phases 6 and 7).
 
+## Policies
+
+| Name | Rule |
+|---|---|
+| `lru` | vLLM's native policy (Phase 5.1: reproduces the real runs' hits exactly) |
+| `belady` | offline reference: evict the free block whose hash is needed furthest in the future (ties: deeper block first). It knows the real run's future admissions, so it is a ceiling for comparison, not a deployable policy; with prefix chains and fixed timing it is a close reference rather than a proven optimum. |
+
 ## Usage
 
     python -m pytest -q sim/test_simulate.py
-    python sim/simulate.py results/raw/phase4_eventlog_b1600/*_log_* --blocks 1600
+    python sim/simulate.py results/raw/phase4_eventlog_b1600/*_log_* --blocks 1600 --policy lru,belady
 
 With `--policy lru`, the replay must reproduce the real run's hits (Phase 5.1 check).

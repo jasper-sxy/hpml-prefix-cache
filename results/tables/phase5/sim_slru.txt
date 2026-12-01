@@ -1,0 +1,33 @@
+
+=== drift_lru_r12_log_rep0_20261130-105242  blocks=1600  trace problems {'life_without_free': 9}
+  policy     hit rate  vs real  hit tokens  evictions  free hits diff lives overflow
+  lru          0.5638   0.5638     2088384     112371      44474          0        0
+  slru25       0.5952   0.5638     2204832     105093      51752        393        0
+            {'victims_from_empty': 5117, 'victims_from_probation': 99480, 'demotions': 25868, 'victims_from_protected': 5613}
+  slru50       0.6024   0.5638     2231344     103436      53409        582        0
+            {'victims_from_empty': 5117, 'victims_from_probation': 88838, 'demotions': 4892, 'victims_from_protected': 14598}
+  slru75       0.6046   0.5638     2239712     102913      53932        596        0
+            {'victims_from_empty': 5117, 'victims_from_probation': 85127, 'victims_from_protected': 17786, 'demotions': 113}
+  belady       0.7132   0.5638     2641920      77774      79071        849        0
+
+=== oneoff30_lru_r8_log_rep0_20261130-104032  blocks=1600  trace problems {'life_without_free': 3}
+  policy     hit rate  vs real  hit tokens  evictions  free hits diff lives overflow
+  lru          0.3162   0.3162      785760     113285      24007          0        0
+  slru25       0.3594   0.3162      893024     106581      30711        243        0
+            {'victims_from_empty': 3948, 'victims_from_probation': 104465, 'demotions': 10538, 'victims_from_protected': 2116}
+  slru50       0.3884   0.3162      965008     102082      35210        372        0
+            {'victims_from_empty': 3948, 'victims_from_probation': 96532, 'victims_from_protected': 5550, 'demotions': 1186}
+  slru75       0.3930   0.3162      976640     101355      35937        377        0
+            {'victims_from_empty': 3948, 'victims_from_probation': 94800, 'victims_from_protected': 6555}
+  belady       0.4669   0.3162     1160144      89886      47406        546        0
+
+=== stable_lru_r12_log_rep0_20261130-102819  blocks=1600  trace problems {'life_without_free': 17}
+  policy     hit rate  vs real  hit tokens  evictions  free hits diff lives overflow
+  lru          0.5636   0.5636     2087536     112418      44227          0        0
+  slru25       0.5948   0.5636     2203152     105192      51453        392        0
+            {'victims_from_empty': 5120, 'victims_from_probation': 99758, 'demotions': 25769, 'victims_from_protected': 5434}
+  slru50       0.6030   0.5636     2233520     103294      53351        580        0
+            {'victims_from_empty': 5120, 'victims_from_probation': 88880, 'demotions': 4883, 'victims_from_protected': 14414}
+  slru75       0.6052   0.5636     2241696     102783      53862        600        0
+            {'victims_from_empty': 5120, 'victims_from_probation': 85227, 'victims_from_protected': 17556, 'demotions': 114}
+  belady       0.7132   0.5636     2641872      77772      78873        844        0

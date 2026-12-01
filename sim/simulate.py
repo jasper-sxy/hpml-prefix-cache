@@ -160,6 +160,7 @@ class Simulator:
             "lives_hit_differs": st["lives_hit_differs"],
             "overflow_blocks": st["overflow_blocks"],
             "output_without_block": st["output_without_block"],
+            "policy_stats": dict(getattr(self.policy, "stats", {})),
         }
 
 
@@ -194,6 +195,8 @@ def main():
                 print(f"  {n:10s}{s['token_hit_rate']:>9.4f}{s['log_token_hit_rate']:>9.4f}"
                       f"{s['hit_tokens']:>12d}{s['evictions']:>11d}{s['hits_from_free']:>11d}"
                       f"{s['lives_hit_differs']:>11d}{s['overflow_blocks']:>9d}")
+                if s["policy_stats"]:
+                    print(f"  {'':10s}{s['policy_stats']}")
     if a.json:
         with open(a.json, "w") as fh:
             json.dump(out, fh, indent=2)

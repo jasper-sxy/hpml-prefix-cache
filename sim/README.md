@@ -30,11 +30,12 @@ the GPU (Phases 6 and 7).
 | Name | Rule |
 |---|---|
 | `lru` | vLLM's native policy (Phase 5.1: reproduces the real runs' hits exactly) |
+| `slru25`, `slru50`, `slru75` | segmented LRU: never-hit free blocks (probation) are evicted before hit ones (protected); protected holds at most 25/50/75% of all blocks, overflow is demoted to probation. Prints where victims came from. |
 | `belady` | offline reference: evict the free block whose hash is needed furthest in the future (ties: deeper block first). It knows the real run's future admissions, so it is a ceiling for comparison, not a deployable policy; with prefix chains and fixed timing it is a close reference rather than a proven optimum. |
 
 ## Usage
 
     python -m pytest -q sim/test_simulate.py
-    python sim/simulate.py results/raw/phase4_eventlog_b1600/*_log_* --blocks 1600 --policy lru,belady
+    python sim/simulate.py results/raw/phase4_eventlog_b1600/*_log_* --blocks 1600 --policy lru,slru25,slru50,slru75,belady
 
 With `--policy lru`, the replay must reproduce the real run's hits (Phase 5.1 check).

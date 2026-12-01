@@ -100,3 +100,31 @@ def test_belady_keeps_what_is_needed_next(tmp_path):
     # so req4 hits 4 blocks instead of 3
     assert s["hit_tokens"] == 32 + 64
     assert s["overflow_blocks"] == 0
+
+
+def _toy(lives_spec):
+    """lives_spec: list of chains; every life is admitted, computes its misses, frees."""
+    lives, actions, seq = [], [], 0
+    for chain in lives_spec:
+        li = len(lives)
+        lives.append(logtrace.Life(str(li), 16 * len(chain) + 1, 0, 0, list(chain), 0))
+        actions.append((seq, "admit", li, None))
+        for pos in range(len(chain)):
+            seq += 1
+            actions.append((seq, "prompt", li, pos))
+        seq += 1
+        actions.append((seq, "free", li, None))
+        seq += 1
+    return lives, actions
+
+
+def test_slru_protects_a_block_that_was_hit():
+    # x0 is computed, then hit once; y0 is computed once; then a request needs
+    # 3 new blocks in a 4-block cache, and finally x0 is asked for again.
+    lives, actions = _toy([["x0"], ["x0"], ["y0"], ["z0", "z1", "z2"], ["x0"]])
+    lru = Simulator(5, policies.make("lru")).run(lives, actions)
+    slru = Simulator(5, policies.make("slru50")).run(lives, actions)
+    assert lru["hit_tokens"] == 16           # LRU evicted x0 (oldest)
+    assert slru["hit_tokens"] == 32          # SLRU evicted y0 (never hit) instead
+    # LRU also has to recompute x0 at the end, which evicts one more block
+    assert (lru["evictions"], slru["evictions"]) == (2, 1)

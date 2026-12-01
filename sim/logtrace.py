@@ -39,17 +39,19 @@ class Life:
     block_size: int = 16
 
 
-def load(path, block_size=16):
-    """Return (lives, actions, problems).
+def load(path, block_size=16, with_times=False):
+    """Return (lives, actions, problems), plus times[seq] (seconds) if with_times.
 
     actions: list of (seq, kind, life_index, arg) sorted by seq, kind in
       "admit", "prompt" (arg = position), "extra", "output" (arg = (hash, position)), "free".
     """
     rows_by_req = collections.defaultdict(list)
+    times = []
     with open(path) as f:
         rows = csv.reader((line for line in f if not line.startswith("#")), delimiter="\t")
         next(rows)
         for seq, (t, ev, req, blk, pos, h, extra) in enumerate(rows):
+            times.append(float(t))
             if ev in "QHACF" and req != "-":
                 rows_by_req[req].append((seq, ev, int(pos), h, extra))
 
@@ -118,4 +120,6 @@ def load(path, block_size=16):
     # same seq: an admission's own allocations come after it, frees after both
     order = {"admit": 0, "prompt": 1, "extra": 2, "output": 3, "free": 4}
     actions.sort(key=lambda a: (a[0], order[a[1]]))
+    if with_times:
+        return lives, actions, problems, times
     return lives, actions, problems

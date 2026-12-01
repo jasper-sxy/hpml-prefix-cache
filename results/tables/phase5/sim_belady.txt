@@ -1,0 +1,15 @@
+
+=== drift_lru_r12_log_rep0_20261130-105242  blocks=1600  trace problems {'life_without_free': 9}
+  policy     hit rate  vs real  hit tokens  evictions  free hits diff lives overflow
+  lru          0.5638   0.5638     2088384     112371      44474          0        0
+  belady       0.7132   0.5638     2641920      77774      79071        849        0
+
+=== oneoff30_lru_r8_log_rep0_20261130-104032  blocks=1600  trace problems {'life_without_free': 3}
+  policy     hit rate  vs real  hit tokens  evictions  free hits diff lives overflow
+  lru          0.3162   0.3162      785760     113285      24007          0        0
+  belady       0.4669   0.3162     1160144      89886      47406        546        0
+
+=== stable_lru_r12_log_rep0_20261130-102819  blocks=1600  trace problems {'life_without_free': 17}
+  policy     hit rate  vs real  hit tokens  evictions  free hits diff lives overflow
+  lru          0.5636   0.5636     2087536     112418      44227          0        0
+  belady       0.7132   0.5636     2641872      77772      78873        844        0

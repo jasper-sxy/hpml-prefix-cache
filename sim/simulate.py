@@ -35,8 +35,11 @@ class Simulator:
         self.policy = policy
         self.n = num_gpu_blocks - 1          # block 0 is vLLM's reserved null block
         self.hash = [None] * (self.n + 1)
+        self.pos = [-1] * (self.n + 1)      # chain position of the cached hash
+        self.now = -1                        # line number of the action being replayed
         self.ref = [0] * (self.n + 1)
         self.table = {}                      # hash -> {block: None}, insertion order
+        policy.attach(self)
         policy.init(list(range(1, self.n + 1)))
         self.stats = collections.Counter()
 
@@ -46,6 +49,7 @@ class Simulator:
             # vLLM would have delayed the request; we keep going and count it
             self.stats["overflow_blocks"] += 1
             self.hash.append(None)
+            self.pos.append(-1)
             self.ref.append(0)
             b = len(self.hash) - 1
         else:
@@ -57,13 +61,15 @@ class Simulator:
                 if not holders:
                     del self.table[h]
                 self.hash[b] = None
+                self.pos[b] = -1
                 self.stats["evictions"] += 1
         self.ref[b] = 1
         self.policy.on_alloc(b)
         return b
 
-    def _register(self, b, h):
+    def _register(self, b, h, pos):
         self.hash[b] = h
+        self.pos[b] = pos
         self.table.setdefault(h, {})[b] = None
 
     def _touch(self, b):
@@ -81,7 +87,8 @@ class Simulator:
         unhashed = [None] * len(lives)  # per life: extra blocks still without a hash
         k_sim = [0] * len(lives)
         st = self.stats
-        for _, kind, li, arg in actions:
+        for seq, kind, li, arg in actions:
+            self.now = seq
             life = lives[li]
             if kind == "admit":
                 k = 0
@@ -97,10 +104,11 @@ class Simulator:
                 # computed at admission
                 for pos in range(k, life.log_hit_blocks):
                     b = self._alloc()
-                    self._register(b, life.chain[pos])
+                    self._register(b, life.chain[pos], pos)
                     mine.append(b)
                     st["extra_prompt_blocks"] += 1
                 blocks[li], unhashed[li], k_sim[li] = mine, [], k
+                self.policy.on_admit(life.chain, k, kmax)
                 if not life.preempted:
                     st["queries"] += life.n_tokens
                     st["hits"] += k * self.bs
@@ -112,7 +120,7 @@ class Simulator:
                 if arg < k_sim[li]:
                     continue  # hit here, so no allocation
                 b = self._alloc()
-                self._register(b, life.chain[arg])
+                self._register(b, life.chain[arg], arg)
                 blocks[li].append(b)
             elif kind == "extra":
                 b = self._alloc()
@@ -120,7 +128,7 @@ class Simulator:
                 unhashed[li].append(b)
             elif kind == "output":
                 if unhashed[li]:
-                    self._register(unhashed[li].pop(0), arg)
+                    self._register(unhashed[li].pop(0), *arg)
                 else:
                     st["output_without_block"] += 1
             elif kind == "free":
@@ -159,26 +167,33 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("logs", nargs="+", help="kv_events.tsv files or run directories")
     p.add_argument("--blocks", type=int, default=1600, help="num_gpu_blocks of the run")
-    p.add_argument("--policy", default="lru", choices=sorted(policies.POLICIES))
+    p.add_argument("--policy", default="lru",
+                   help="comma-separated, from: " + ", ".join(sorted(policies.POLICIES)))
     p.add_argument("--json", help="write all summaries to this file")
     a = p.parse_args()
+    names = a.policy.split(",")
+    for n in names:
+        if n not in policies.POLICIES:
+            p.error(f"unknown policy {n}")
     out = []
     for path in a.logs:
         if os.path.isdir(path):
             path = os.path.join(path, "kv_events.tsv")
         for f in sorted(glob.glob(path)):
             lives, actions, problems = logtrace.load(f)
-            s = Simulator(a.blocks, policies.make(a.policy)).run(lives, actions)
-            s["log"] = os.path.basename(os.path.dirname(os.path.abspath(f)))
-            s["trace_problems"] = dict(problems)
-            out.append(s)
-            print(f"\n=== {s['log']}  policy={s['policy']} blocks={s['blocks']}")
-            print(f"  token hit rate: sim {s['token_hit_rate']}  vs real {s['log_token_hit_rate']}"
-                  f"  (hit tokens {s['hit_tokens']} vs {s['log_hit_tokens']})")
-            print(f"  lives {s['lives']}, hit differs in {s['lives_hit_differs']}; "
-                  f"evictions {s['evictions']}; hits from free {s['hits_from_free']}, in use {s['hits_in_use']}")
-            print(f"  overflow blocks {s['overflow_blocks']}, outputs without block "
-                  f"{s['output_without_block']}, trace problems {s['trace_problems']}")
+            run = os.path.basename(os.path.dirname(os.path.abspath(f)))
+            print(f"\n=== {run}  blocks={a.blocks}  trace problems {dict(problems)}")
+            print(f"  {'policy':10s}{'hit rate':>9s}{'vs real':>9s}{'hit tokens':>12s}{'evictions':>11s}"
+                  f"{'free hits':>11s}{'diff lives':>11s}{'overflow':>9s}")
+            for n in names:
+                pol = policies.make(n, lives=lives, actions=actions)
+                s = Simulator(a.blocks, pol).run(lives, actions)
+                s["log"] = run
+                s["trace_problems"] = dict(problems)
+                out.append(s)
+                print(f"  {n:10s}{s['token_hit_rate']:>9.4f}{s['log_token_hit_rate']:>9.4f}"
+                      f"{s['hit_tokens']:>12d}{s['evictions']:>11d}{s['hits_from_free']:>11d}"
+                      f"{s['lives_hit_differs']:>11d}{s['overflow_blocks']:>9d}")
     if a.json:
         with open(a.json, "w") as fh:
             json.dump(out, fh, indent=2)

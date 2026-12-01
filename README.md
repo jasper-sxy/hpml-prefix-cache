@@ -274,8 +274,9 @@ Runs: 1600 blocks, native LRU, busy rates from Phase 3 (`configs/phase4_eventlog
 
 - LRU forgets within about 2 s, but content is needed again after about 6 s. In the stable trace
   almost every miss is content we had and lost (only about 6% are first accesses of the 100 dev
-  documents), and almost everything LRU evicts comes back: choosing a different victim has
-  little to gain there.
+  documents), and almost everything LRU evicts comes back. (We first concluded that a different
+  victim choice had little to gain here; the Belady reference in Phase 5.2 shows otherwise: what
+  matters is how soon a block comes back, and Belady hits 27% more tokens than LRU.)
 - With 30% one-off traffic, 47% of evicted prompt blocks never come back, and a hit while cached
   separates them well: 96% of blocks hit at least once come back, against 45% of never-hit
   blocks. This supports the segmented LRU planned for Phase 6 (evict never-hit blocks first);

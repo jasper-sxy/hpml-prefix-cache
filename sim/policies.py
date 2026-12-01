@@ -3,6 +3,8 @@
 A policy only orders the free blocks (ref_cnt == 0); blocks in use are never
 in it, exactly as in vLLM. The simulator calls:
 
+    attach(sim)         once; sim.now (current log line), sim.hash[b], sim.pos[b],
+                        sim.table (hash -> blocks holding it) are readable
     init(blocks)        all blocks, empty, at start (in id order)
     remove(block)       a free cached block was hit and leaves the free set
     pop()               choose the block to reuse for new data (the victim)
@@ -10,12 +12,34 @@ in it, exactly as in vLLM. The simulator calls:
     prepend_n(blocks)   freed blocks without a hash (reused first by every policy)
     on_hit(block)       a block was hit (whether it was free or in use)
     on_alloc(block)     a block was just handed out for new data
+    on_admit(chain, k, kmax)  a request was admitted; chain[:k] hit, lookup
+                        stopped at k, and positions >= kmax can never hit
     __len__()           number of free blocks
 """
+import bisect
 import collections
+import heapq
+
+INF = float("inf")
 
 
-class LRU:
+class Policy:
+    name = "base"
+
+    def attach(self, sim):
+        self.sim = sim
+
+    def on_hit(self, b):
+        pass
+
+    def on_alloc(self, b):
+        pass
+
+    def on_admit(self, chain, k, kmax):
+        pass
+
+
+class LRU(Policy):
     """vLLM's native policy: one queue, pop from the head, append to the tail."""
 
     name = "lru"
@@ -41,15 +65,84 @@ class LRU:
             self.q[b] = None
             self.q.move_to_end(b, last=False)
 
-    def on_hit(self, b):
-        pass
 
-    def on_alloc(self, b):
-        pass
+class Belady(Policy):
+    """Offline reference: evict the free block whose hash is needed furthest in
+    the future (never needed = infinitely far). Ties go to the deeper block.
+
+    "Needed" means a later admission whose prompt contains the hash at a
+    position that can hit. Because every request that needs a block also needs
+    all blocks before it, a parent is never needed later than its child, so
+    this also evicts chain tails first. It knows the future admissions of the
+    real run, so it is a reference ceiling, not a policy we could deploy.
+    """
+
+    name = "belady"
+
+    def __init__(self, lives, actions):
+        uses = collections.defaultdict(list)
+        for seq, kind, li, _ in actions:
+            if kind == "admit":
+                life = lives[li]
+                for h in life.chain[:min(life.max_hit_blocks, len(life.chain))]:
+                    uses[h].append(seq)
+        self.uses = uses  # hash -> sorted list of admission lines
+
+    def init(self, blocks):
+        self.empty = collections.deque(blocks)  # free blocks without a hash
+        self.heap = []
+        self.entry = {}  # free cached block -> its current heap entry id
+        self.counter = 0
+
+    def __len__(self):
+        return len(self.empty) + len(self.entry)
+
+    def _next_use(self, b):
+        lst = self.uses.get(self.sim.hash[b])
+        if not lst:
+            return INF
+        i = bisect.bisect_right(lst, self.sim.now)
+        return lst[i] if i < len(lst) else INF
+
+    def _push(self, b):
+        self.counter += 1
+        self.entry[b] = self.counter
+        heapq.heappush(self.heap, (-self._next_use(b), -self.sim.pos[b], self.counter, b))
+
+    def remove(self, b):
+        del self.entry[b]  # its heap entry becomes stale
+
+    def pop(self):
+        if self.empty:
+            return self.empty.popleft()
+        while True:
+            _, _, c, b = heapq.heappop(self.heap)
+            if self.entry.get(b) == c:
+                del self.entry[b]
+                return b
+
+    def append_n(self, blocks):
+        for b in blocks:
+            self._push(b)
+
+    def prepend_n(self, blocks):
+        for b in reversed(blocks):
+            self.empty.appendleft(b)
+
+    def on_admit(self, chain, k, kmax):
+        # Cached blocks after the first miss were "needed" by this admission
+        # but could not hit; their next use is now later, so recompute it.
+        for h in chain[k + 1:kmax]:
+            for b in self.sim.table.get(h, ()):
+                if b in self.entry:
+                    self._push(b)
 
 
-POLICIES = {"lru": LRU}
+POLICIES = {"lru": LRU, "belady": Belady}
+NEEDS_FUTURE = {"belady"}
 
 
-def make(name, **kw):
+def make(name, lives=None, actions=None, **kw):
+    if name in NEEDS_FUTURE:
+        return POLICIES[name](lives, actions, **kw)
     return POLICIES[name](**kw)

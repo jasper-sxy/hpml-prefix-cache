@@ -87,3 +87,16 @@ def test_bigger_cache_hits_more(tmp_path):
     assert s["evictions"] == 0
     assert s["hit_tokens"] == 32 + 64
     assert s["lives_hit_differs"] == 1
+
+
+def test_belady_keeps_what_is_needed_next(tmp_path):
+    log = tmp_path / "kv_events.tsv"
+    write_log(log)
+    lives, actions, _ = logtrace.load(log)
+    pol = policies.make("belady", lives=lives, actions=actions)
+    s = Simulator(11, pol).run(lives, actions)
+    # req3 needs 3 blocks: Belady takes the empty block 10, then a4 and b2,
+    # which no later request needs (deepest first), and keeps a2, a3 for req4,
+    # so req4 hits 4 blocks instead of 3
+    assert s["hit_tokens"] == 32 + 64
+    assert s["overflow_blocks"] == 0

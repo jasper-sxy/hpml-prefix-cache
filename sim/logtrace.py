@@ -43,7 +43,7 @@ def load(path, block_size=16):
     """Return (lives, actions, problems).
 
     actions: list of (seq, kind, life_index, arg) sorted by seq, kind in
-      "admit", "prompt" (arg = position), "extra", "output" (arg = hash), "free".
+      "admit", "prompt" (arg = position), "extra", "output" (arg = (hash, position)), "free".
     """
     rows_by_req = collections.defaultdict(list)
     with open(path) as f:
@@ -86,7 +86,7 @@ def load(path, block_size=16):
                         chain[pos] = h
                         prompt_c.append((seq, pos))
                     else:
-                        outputs.append((seq, h))
+                        outputs.append((seq, h, pos))
                 elif ev == "A":
                     a_seqs.append(seq)
             if None in chain:
@@ -110,8 +110,8 @@ def load(path, block_size=16):
                 actions.append((seq, "prompt", li, pos))
             for seq in a_seqs[m:]:
                 actions.append((seq, "extra", li, None))
-            for seq, h in outputs:
-                actions.append((seq, "output", li, h))
+            for seq, h, pos in outputs:
+                actions.append((seq, "output", li, (h, pos)))
             first_f = next((e[0] for e in g if e[1] == "F"), None)
             if first_f is not None:
                 actions.append((first_f, "free", li, None))

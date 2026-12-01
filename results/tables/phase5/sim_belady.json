@@ -1,0 +1,122 @@
+[
+  {
+    "policy": "lru",
+    "blocks": 1600,
+    "token_hit_rate": 0.5638,
+    "log_token_hit_rate": 0.5638,
+    "hit_tokens": 2088384,
+    "log_hit_tokens": 2088384,
+    "saved_prefill_tokens_vs_log": 0,
+    "evictions": 112371,
+    "hits_from_free": 44474,
+    "hits_in_use": 86372,
+    "lives": 3559,
+    "lives_hit_differs": 0,
+    "overflow_blocks": 0,
+    "output_without_block": 0,
+    "log": "drift_lru_r12_log_rep0_20261130-105242",
+    "trace_problems": {
+      "life_without_free": 9
+    }
+  },
+  {
+    "policy": "belady",
+    "blocks": 1600,
+    "token_hit_rate": 0.7132,
+    "log_token_hit_rate": 0.5638,
+    "hit_tokens": 2641920,
+    "log_hit_tokens": 2088384,
+    "saved_prefill_tokens_vs_log": 553536,
+    "evictions": 77774,
+    "hits_from_free": 79071,
+    "hits_in_use": 86372,
+    "lives": 3559,
+    "lives_hit_differs": 849,
+    "overflow_blocks": 0,
+    "output_without_block": 0,
+    "log": "drift_lru_r12_log_rep0_20261130-105242",
+    "trace_problems": {
+      "life_without_free": 9
+    }
+  },
+  {
+    "policy": "lru",
+    "blocks": 1600,
+    "token_hit_rate": 0.3162,
+    "log_token_hit_rate": 0.3162,
+    "hit_tokens": 785760,
+    "log_hit_tokens": 785760,
+    "saved_prefill_tokens_vs_log": 0,
+    "evictions": 113285,
+    "hits_from_free": 24007,
+    "hits_in_use": 25103,
+    "lives": 2384,
+    "lives_hit_differs": 0,
+    "overflow_blocks": 0,
+    "output_without_block": 0,
+    "log": "oneoff30_lru_r8_log_rep0_20261130-104032",
+    "trace_problems": {
+      "life_without_free": 3
+    }
+  },
+  {
+    "policy": "belady",
+    "blocks": 1600,
+    "token_hit_rate": 0.4669,
+    "log_token_hit_rate": 0.3162,
+    "hit_tokens": 1160144,
+    "log_hit_tokens": 785760,
+    "saved_prefill_tokens_vs_log": 374384,
+    "evictions": 89886,
+    "hits_from_free": 47406,
+    "hits_in_use": 25103,
+    "lives": 2384,
+    "lives_hit_differs": 546,
+    "overflow_blocks": 0,
+    "output_without_block": 0,
+    "log": "oneoff30_lru_r8_log_rep0_20261130-104032",
+    "trace_problems": {
+      "life_without_free": 3
+    }
+  },
+  {
+    "policy": "lru",
+    "blocks": 1600,
+    "token_hit_rate": 0.5636,
+    "log_token_hit_rate": 0.5636,
+    "hit_tokens": 2087536,
+    "log_hit_tokens": 2087536,
+    "saved_prefill_tokens_vs_log": 0,
+    "evictions": 112418,
+    "hits_from_free": 44227,
+    "hits_in_use": 86437,
+    "lives": 3557,
+    "lives_hit_differs": 0,
+    "overflow_blocks": 0,
+    "output_without_block": 0,
+    "log": "stable_lru_r12_log_rep0_20261130-102819",
+    "trace_problems": {
+      "life_without_free": 17
+    }
+  },
+  {
+    "policy": "belady",
+    "blocks": 1600,
+    "token_hit_rate": 0.7132,
+    "log_token_hit_rate": 0.5636,
+    "hit_tokens": 2641872,
+    "log_hit_tokens": 2087536,
+    "saved_prefill_tokens_vs_log": 554336,
+    "evictions": 77772,
+    "hits_from_free": 78873,
+    "hits_in_use": 86437,
+    "lives": 3557,
+    "lives_hit_differs": 844,
+    "overflow_blocks": 0,
+    "output_without_block": 0,
+    "log": "stable_lru_r12_log_rep0_20261130-102819",
+    "trace_problems": {
+      "life_without_free": 17
+    }
+  }
+]

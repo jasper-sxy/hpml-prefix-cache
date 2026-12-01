@@ -11,6 +11,7 @@ compared before anything runs on the GPU.
 | `policies.py` | eviction policies; each one only orders the free blocks (interface at the top of the file) |
 | `simulate.py` | the simulator and its command line |
 | `sweep.py` | many policies x many logs in parallel: hit rate per scenario, share of the LRU-to-Belady gap closed (mean and worst), worst change against LRU |
+| `plot_sweep.py` | figures from `sweep.py`'s CSV: hit rate per scenario, half-life sensitivity |
 | `test_simulate.py` | replays vLLM's `test_evict` scenario as a hand-written log |
 
 ## What is replayed and what is decided
@@ -48,3 +49,14 @@ names above, `slruNN` (protected share NN%) and `dfNN` (half-life NN s) are acce
 `slru60` or `df30`.
 
 With `--policy lru`, the replay must reproduce the real run's hits (Phase 5.1 check).
+
+## Result (Phase 5.3)
+
+On 12 event logs, decayed frequency with a 30 s half-life closes on average 55% of the gap
+between LRU and Belady (35% in the worst scenario) and is the chosen policy; segmented LRU (75%)
+closes 36% and is kept as the simpler baseline. Details and limits: the Phase 5 section of the
+top-level README.
+
+    python sim/sweep.py results/raw/phase4_eventlog_b1600/*_log_* results/raw/phase5_eventlog_more/*_log_* \
+        --out results/tables/phase5/sweep
+    python sim/plot_sweep.py results/tables/phase5/sweep.csv --out results/figures/phase5

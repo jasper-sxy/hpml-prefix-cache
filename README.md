@@ -12,7 +12,8 @@ improves goodput over vLLM's native LRU eviction.
       correctness baseline (3.5) done; team checkpoint (3.6) open
 - [x] Phase 4: eviction path read (notes), opt-in block event log in our fork, checked
       against /metrics, overhead below 1%
-- [ ] Phase 5: offline simulator and policy selection
+- [x] Phase 5: offline simulator (reproduces vLLM's LRU exactly), 14 policies on 12 logs;
+      chosen: decayed frequency, 30 s half-life
 - [ ] Phase 6: implement the policy in vLLM, tests, overhead measurement
 - [ ] Phase 7: held-out experiments and cross-model validation
 - [ ] Phase 8: analysis, demo, report
@@ -293,6 +294,51 @@ Runs: 1600 blocks, native LRU, busy rates from Phase 3 (`configs/phase4_eventlog
   single-turn workload. We note this but do not build the policy on it, since multi-turn chat
   reuses them.
 
+### Phase 5: offline simulator and policy selection
+The simulator ([`sim/`](sim/README.md)) replays the request timeline of a block event log
+(admissions, releases, decode growth) and lets a policy decide hits and evictions with vLLM's
+rules. With LRU it reproduces vLLM exactly: hit tokens are identical in all three Phase 4 logs
+and no admission gets a different hit count. Policies were compared on 12 LRU event logs (the
+three from Phase 4 and nine from `configs/phase5_eventlog_more.yaml`, all passing the log
+checks), each replayed at its own budget; dev traces (seed 0) only.
+
+![Simulated hit rate per scenario](results/figures/phase5/sim_hit_rate_by_scenario.png)
+![Half-life sensitivity](results/figures/phase5/sim_half_life.png)
+
+| Token hit rate | LRU | segmented LRU 75% | decayed frequency, 30 s | Belady (offline) |
+|---|---|---|---|---|
+| stable, 12 req/s | 56.4% | 60.5% | 64.0% | 71.3% |
+| drift once, 12 req/s | 56.4% | 60.5% | 63.0% | 71.3% |
+| drift every 60 s, 12 req/s | 56.6% | 61.0% | 61.9% | 71.6% |
+| burst, 10 req/s | 55.5% | 61.1% | 64.7% | 72.9% |
+| 30% one-off, 8 req/s | 31.6% | 39.3% | 41.8% | 46.7% |
+| drift + 30% one-off, 8 req/s | 31.5% | 38.9% | 40.7% | 46.6% |
+| stable, alpha 0.6, 10 req/s | 39.3% | 42.5% | 46.8% | 57.6% |
+| 30% one-off, alpha 0.6, 8 req/s | 20.9% | 25.1% | 29.1% | 36.6% |
+| stable, alpha 1.2, 18 req/s | 73.9% | 77.1% | 78.7% | 82.1% |
+| 30% one-off, alpha 1.2, 10 req/s | 44.2% | 49.7% | 52.0% | 54.5% |
+| stable, 800 blocks, 6 req/s | 38.3% | 43.4% | 46.7% | 53.9% |
+| 30% one-off, 800 blocks, 4 req/s | 19.6% | 26.7% | 30.9% | 36.2% |
+
+- Belady, which knows the future, sits about 15 points above LRU in most scenarios, so there
+  is room even with stable popularity: what matters is how soon content comes back, not whether.
+- Share of the LRU-to-Belady gap closed (mean / worst scenario): decayed frequency with a 20-60 s
+  half-life 0.54-0.55 / 0.31-0.36, LFU 0.55 / 0.22, segmented LRU 0.36 / 0.17, S3-FIFO 0.26 / 0.15
+  (`results/tables/phase5/sweep.txt`). Every policy beats LRU in every scenario.
+- Ghost lists (segmented LRU + ghost, S3-FIFO) do not help: about 96% of evicted content comes
+  back in our traces, so "came back once" does not single out popular content.
+- Slow decay loses when popularity changes often: on the drift-every-60-s trace LFU closes 22% of
+  the gap, a 20-30 s half-life 35-36%. A 5-10 s half-life forgets before content returns.
+- Choice: decayed frequency with a 30 s half-life (best mean, near-best worst case; 30 s is about
+  the 90th percentile of the reuse gap measured in Phase 4). It gains 4.8 to 11.3 points of hit
+  rate over LRU. Segmented LRU (75% protected) is kept as the simpler baseline and ablation; both
+  go into vLLM in Phase 6, selected with `KV_EVICT_POLICY`.
+- Limits: the timeline is fixed, so these are hit rates, not goodput (Phases 6 and 7 measure
+  that on the GPU). Our traces draw documents from a Zipf distribution with stable popularity,
+  which favours frequency; published studies of multi-turn session traces find frequency
+  policies weak, so the drift traces are our guardrail and the claim is limited to
+  retrieval-style workloads. Parameters were tuned on dev traces only; Phase 7 uses test seeds.
+
 ## Repository layout
 | Path | Content | Phase |
 |---|---|---|
@@ -304,7 +350,7 @@ Runs: 1600 blocks, native LRU, busy rates from Phase 3 (`configs/phase4_eventlog
 | `docs/` | notes for the team (how vLLM evicts prefix-cache blocks) | 4 |
 | `eventlog/` | block event log analysis and overhead check ([README](eventlog/README.md)) | 4 |
 | `eval/` | correctness and quality checks | 3, 7 |
-| `sim/` | offline eviction simulator | 5 |
+| `sim/` | offline eviction simulator, policies, sweep and figures ([README](sim/README.md)) | 5 |
 | `results/` | summary tables and figures (raw runs are not in git) | 3+ |
 | `third_party/vllm/` | our vLLM fork (submodule, branch `prefix-evict` from v0.33.0), installed editable | 4, 6 |
 

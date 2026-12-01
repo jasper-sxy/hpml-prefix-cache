@@ -311,6 +311,121 @@ class DecayedFrequency(Policy):
             self._bump(h)
 
 
+class S3FIFO(Policy):
+    """S3-FIFO (Yang et al., SOSP'23), adapted to a free-block pool.
+
+    Queues: small S (10% of all blocks), main M, and a ghost list G of hashes
+    recently evicted from S (as many as there are blocks). Each block has a
+    hit counter capped at 3.
+      - A newly filled block goes to S, or to M if its hash is in G.
+      - Victim: from S if S holds >= 10% of the blocks (or M is empty), else M.
+      - Evicting from S: the oldest block moves to M if it was hit at least
+        `threshold` times, otherwise it is evicted and its hash goes to G.
+      - Evicting from M: the oldest block with hits > 0 gets one more round
+        (moved to the newest end, hits - 1); the first with 0 is evicted.
+    Adaptation: blocks in use are not in any queue (as for every policy here).
+    A block that leaves the free pool on a hit returns, when freed, to the
+    newest end of the queue it belonged to. The paper moves S blocks to M after
+    more than one access (threshold 2, "s3fifo2"); "s3fifo" uses one hit, the
+    same signal as our segmented LRU.
+    """
+
+    def __init__(self, threshold=1):
+        self.threshold = threshold
+        self.name = "s3fifo" if threshold == 1 else f"s3fifo{threshold}"
+
+    def init(self, blocks):
+        self.small_cap = max(1, int(0.1 * len(blocks)))
+        self.empty = collections.OrderedDict((b, None) for b in blocks)
+        self.S = collections.OrderedDict()
+        self.M = collections.OrderedDict()
+        self.where = {}
+        self.main = set()                    # blocks that belong to M
+        self.freq = collections.Counter()
+        self.ghost = collections.OrderedDict()
+        self.ghost_cap = len(blocks)
+        self.stats = collections.Counter()
+
+    def __len__(self):
+        return len(self.empty) + len(self.S) + len(self.M)
+
+    def remove(self, b):
+        del self.where.pop(b)[b]
+
+    def _evict_small(self):
+        while self.S:
+            b = self.S.popitem(last=False)[0]
+            if self.freq[b] >= self.threshold:
+                self.M[b] = None
+                self.where[b] = self.M
+                self.main.add(b)
+                self.stats["moved_to_main"] += 1
+                continue
+            del self.where[b]
+            h = self.sim.hash[b]
+            if h is not None:
+                self.ghost[h] = None
+                if len(self.ghost) > self.ghost_cap:
+                    self.ghost.popitem(last=False)
+            self.stats["victims_from_small"] += 1
+            return b
+        return None
+
+    def _evict_main(self):
+        while self.M:
+            b = next(iter(self.M))
+            if self.freq[b] > 0:
+                self.freq[b] -= 1
+                self.M.move_to_end(b)
+                continue
+            del self.M[b]
+            del self.where[b]
+            self.main.discard(b)
+            self.stats["victims_from_main"] += 1
+            return b
+        return None
+
+    def pop(self):
+        if self.empty:
+            b = self.empty.popitem(last=False)[0]
+            self.where.pop(b, None)
+            return b
+        b = None
+        if len(self.S) >= self.small_cap or not self.M:
+            b = self._evict_small()
+        if b is None:
+            b = self._evict_main()
+        if b is None:
+            b = self._evict_small()
+        return b
+
+    def append_n(self, blocks):
+        for b in blocks:
+            q = self.M if b in self.main else self.S
+            q[b] = None
+            self.where[b] = q
+
+    def prepend_n(self, blocks):
+        for b in reversed(blocks):
+            self.empty[b] = None
+            self.empty.move_to_end(b, last=False)
+            self.where[b] = self.empty
+
+    def on_hit(self, b):
+        self.freq[b] = min(3, self.freq[b] + 1)
+
+    def on_alloc(self, b):
+        self.freq[b] = 0
+        self.main.discard(b)
+
+    def on_register(self, b):
+        h = self.sim.hash[b]
+        if h in self.ghost:
+            del self.ghost[h]
+            self.main.add(b)
+            self.stats["ghost_hits"] += 1
+
+
 POLICIES = {
     "lru": LRU,
     "belady": Belady,
@@ -319,6 +434,8 @@ POLICIES = {
     "slru75": lambda: SLRU(0.75),
     "slru50g": lambda: SLRU(0.50, ghost=True),
     "slru75g": lambda: SLRU(0.75, ghost=True),
+    "s3fifo": lambda: S3FIFO(1),
+    "s3fifo2": lambda: S3FIFO(2),
     "lfu": lambda: DecayedFrequency(None),
     "df2": lambda: DecayedFrequency(2),
     "df10": lambda: DecayedFrequency(10),

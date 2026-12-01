@@ -138,7 +138,82 @@ class Belady(Policy):
                     self._push(b)
 
 
-POLICIES = {"lru": LRU, "belady": Belady}
+class SLRU(Policy):
+    """Segmented LRU (our first design, Phase 3 / midpoint).
+
+    Free cached blocks live in one of two LRU queues:
+      probation  blocks never hit since they were filled,
+      protected  blocks hit at least once.
+    A freed block goes to the tail of protected if it was hit, else of
+    probation. Protected holds at most `frac` x (all blocks); when it is over,
+    its oldest block is demoted to the tail of probation. Victims come from
+    the empty blocks first, then the head of probation, then of protected.
+    A block's hit count restarts when it is reused for new data.
+
+    The cap is a fraction of all blocks, as in the planned vLLM patch
+    (KV_SLRU_PROTECTED_FRAC). Under load many blocks are in use, so a large
+    cap may never be reached; then hit blocks are simply evicted last.
+    """
+
+    def __init__(self, frac=0.5):
+        self.frac = frac
+        self.name = f"slru{round(frac * 100)}"
+
+    def init(self, blocks):
+        self.cap = int(self.frac * len(blocks))
+        self.empty = collections.OrderedDict((b, None) for b in blocks)
+        self.prob = collections.OrderedDict()
+        self.prot = collections.OrderedDict()
+        self.hits = collections.Counter()
+        self.where = {}
+        self.stats = collections.Counter()  # where victims came from
+
+    def __len__(self):
+        return len(self.empty) + len(self.prob) + len(self.prot)
+
+    def remove(self, b):
+        del self.where.pop(b)[b]
+
+    def pop(self):
+        for name, q in (("empty", self.empty), ("probation", self.prob), ("protected", self.prot)):
+            if q:
+                b = q.popitem(last=False)[0]
+                self.where.pop(b, None)
+                self.stats["victims_from_" + name] += 1
+                return b
+        raise IndexError("no free block")
+
+    def append_n(self, blocks):
+        for b in blocks:
+            q = self.prot if self.hits[b] > 0 else self.prob
+            q[b] = None
+            self.where[b] = q
+        while len(self.prot) > self.cap:
+            b = self.prot.popitem(last=False)[0]
+            self.stats["demotions"] += 1
+            self.prob[b] = None
+            self.where[b] = self.prob
+
+    def prepend_n(self, blocks):
+        for b in reversed(blocks):
+            self.empty[b] = None
+            self.empty.move_to_end(b, last=False)
+            self.where[b] = self.empty
+
+    def on_hit(self, b):
+        self.hits[b] += 1
+
+    def on_alloc(self, b):
+        self.hits[b] = 0
+
+
+POLICIES = {
+    "lru": LRU,
+    "belady": Belady,
+    "slru25": lambda: SLRU(0.25),
+    "slru50": lambda: SLRU(0.50),
+    "slru75": lambda: SLRU(0.75),
+}
 NEEDS_FUTURE = {"belady"}
 
 

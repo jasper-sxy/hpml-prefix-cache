@@ -167,17 +167,30 @@ class Simulator:
         }
 
 
+def run_blocks(run_dir, default=1600):
+    """num_gpu_blocks the real run used, read from its experiment.json."""
+    try:
+        with open(os.path.join(run_dir, "experiment.json")) as fh:
+            return int(json.load(fh)["config"]["num_gpu_blocks"])
+    except (OSError, KeyError, ValueError):
+        return default
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("logs", nargs="+", help="kv_events.tsv files or run directories")
-    p.add_argument("--blocks", type=int, default=1600, help="num_gpu_blocks of the run")
+    p.add_argument("--blocks", type=int, default=None,
+                   help="num_gpu_blocks to simulate (default: the run's own, from experiment.json)")
     p.add_argument("--policy", default="lru",
-                   help="comma-separated, from: " + ", ".join(sorted(policies.POLICIES)))
+                   help="comma-separated, from: " + ", ".join(sorted(policies.POLICIES))
+                   + "; also slruNN (protected NN%%) and dfNN (half-life NN s)")
     p.add_argument("--json", help="write all summaries to this file")
     a = p.parse_args()
     names = a.policy.split(",")
     for n in names:
-        if n not in policies.POLICIES:
+        try:
+            policies.make(n, lives=[], actions=[])
+        except KeyError:
             p.error(f"unknown policy {n}")
     out = []
     for path in a.logs:
@@ -186,12 +199,13 @@ def main():
         for f in sorted(glob.glob(path)):
             lives, actions, problems, times = logtrace.load(f, with_times=True)
             run = os.path.basename(os.path.dirname(os.path.abspath(f)))
-            print(f"\n=== {run}  blocks={a.blocks}  trace problems {dict(problems)}")
+            blocks = a.blocks or run_blocks(os.path.dirname(os.path.abspath(f)))
+            print(f"\n=== {run}  blocks={blocks}  trace problems {dict(problems)}")
             print(f"  {'policy':10s}{'hit rate':>9s}{'vs real':>9s}{'hit tokens':>12s}{'evictions':>11s}"
                   f"{'free hits':>11s}{'diff lives':>11s}{'overflow':>9s}")
             for n in names:
                 pol = policies.make(n, lives=lives, actions=actions)
-                s = Simulator(a.blocks, pol).run(lives, actions, times)
+                s = Simulator(blocks, pol).run(lives, actions, times)
                 s["log"] = run
                 s["trace_problems"] = dict(problems)
                 out.append(s)

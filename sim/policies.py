@@ -21,6 +21,7 @@ import bisect
 import collections
 import heapq
 import math
+import re
 
 INF = float("inf")
 
@@ -445,6 +446,17 @@ NEEDS_FUTURE = {"belady"}
 
 
 def make(name, lives=None, actions=None, **kw):
+    """Build a policy by name; besides POLICIES, accepts slruNN (protected
+    share NN%, e.g. slru60), slruNNg (with ghost list) and dfNN (decayed
+    frequency with half-life NN seconds, e.g. df30)."""
     if name in NEEDS_FUTURE:
         return POLICIES[name](lives, actions, **kw)
-    return POLICIES[name](**kw)
+    if name in POLICIES:
+        return POLICIES[name](**kw)
+    m = re.fullmatch(r"slru(\d+)(g?)", name)
+    if m:
+        return SLRU(int(m.group(1)) / 100, ghost=bool(m.group(2)))
+    m = re.fullmatch(r"df(\d+(?:\.\d+)?)", name)
+    if m:
+        return DecayedFrequency(float(m.group(1)))
+    raise KeyError(name)

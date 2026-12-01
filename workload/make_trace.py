@@ -9,6 +9,7 @@ documents at a given time), and a one-off burst of documents that are used only 
 Usage:
   python workload/make_trace.py                                  # stable popularity
   python workload/make_trace.py --drift-at 0.5                   # re-rank halfway
+  python workload/make_trace.py --drift-every 60                 # re-rank every 60 s
   python workload/make_trace.py --burst-at 0.5 --burst-size 20   # one-off burst halfway
   python workload/make_trace.py --oneoff-frac 0.3                # 30% of requests are one-off
 """
@@ -35,6 +36,8 @@ def main():
     p.add_argument("--duration", type=float, default=300.0, help="trace length in seconds")
     p.add_argument("--max-tokens", type=int, default=64, help="fixed output length")
     p.add_argument("--drift-at", type=float, default=None, help="fraction of duration; re-rank docs")
+    p.add_argument("--drift-every", type=float, default=None,
+                   help="seconds; re-rank all docs with a new random order every this many seconds")
     p.add_argument("--burst-at", type=float, default=None, help="fraction of duration; one-off burst")
     p.add_argument("--burst-size", type=int, default=20, help="number of one-off documents")
     p.add_argument("--burst-window", type=float, default=5.0, help="seconds the burst is spread over")
@@ -67,6 +70,14 @@ def main():
     rank_after = list(range(a.n_docs))
     rng.shuffle(rank_after)
     drift_t = a.drift_at * a.duration if a.drift_at is not None else math.inf
+    perms = None  # with --drift-every: one popularity order per period
+    if a.drift_every:
+        assert a.drift_at is None, "use --drift-at or --drift-every, not both"
+        perms = [rank_before]
+        for _ in range(int(a.duration // a.drift_every) + 1):
+            nxt = list(range(a.n_docs))
+            rng.shuffle(nxt)
+            perms.append(nxt)
 
     events = []  # (arrival time, doc, phase)
     t = 0.0
@@ -79,7 +90,11 @@ def main():
             assert d is not None, "not enough one-off documents: rebuild the pool with a larger --n-oneoff"
             events.append((t, d, "oneoff"))
             continue
-        ranks, phase = (rank_before, "before") if t < drift_t else (rank_after, "after")
+        if perms is not None:
+            k = int(t // a.drift_every)
+            ranks, phase = perms[k], f"p{k}"
+        else:
+            ranks, phase = (rank_before, "before") if t < drift_t else (rank_after, "after")
         r = rng.choices(range(a.n_docs), weights=weights)[0]
         events.append((t, regular[ranks[r]], phase))
     if n_burst:
@@ -93,6 +108,8 @@ def main():
     name = f"L{a.prefix_len}_a{a.alpha}_r{a.rate}_T{int(a.duration)}"
     if a.drift_at is not None:
         name += f"_drift{a.drift_at}"
+    if a.drift_every:
+        name += f"_driftevery{a.drift_every:g}"
     if n_burst:
         name += f"_burst{a.burst_at}x{n_burst}"
     if a.oneoff_frac > 0:

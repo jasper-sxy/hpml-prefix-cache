@@ -10,6 +10,7 @@ compared before anything runs on the GPU.
 | `logtrace.py` | event log -> replayable trace: per admission, the prompt's block hashes, when it was admitted, when it needed extra blocks, the hashes of its decode blocks, when it freed its blocks |
 | `policies.py` | eviction policies; each one only orders the free blocks (interface at the top of the file) |
 | `simulate.py` | the simulator and its command line |
+| `sweep.py` | many policies x many logs in parallel: hit rate per scenario, share of the LRU-to-Belady gap closed (mean and worst), worst change against LRU |
 | `test_simulate.py` | replays vLLM's `test_evict` scenario as a hand-written log |
 
 ## What is replayed and what is decided
@@ -40,6 +41,10 @@ the GPU (Phases 6 and 7).
 ## Usage
 
     python -m pytest -q sim/test_simulate.py
-    python sim/simulate.py results/raw/phase4_eventlog_b1600/*_log_* --blocks 1600 --policy lru,slru75,slru75g,lfu,df2,df10,df60,belady
+    python sim/simulate.py results/raw/phase4_eventlog_b1600/*_log_* --policy lru,slru75,df10,df60,belady
+
+`--blocks` defaults to each run's own `num_gpu_blocks` (from its `experiment.json`). Besides the
+names above, `slruNN` (protected share NN%) and `dfNN` (half-life NN s) are accepted, e.g.
+`slru60` or `df30`.
 
 With `--policy lru`, the replay must reproduce the real run's hits (Phase 5.1 check).

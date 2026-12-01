@@ -23,3 +23,4 @@ used from Phase 6), `max_model_len`, `max_num_seqs`, `block_size`, `seed`, `port
 | `phase3_sensitivity_b1600_fill.yaml` | extra rates so that every sensitivity curve has a knee |
 | `phase3_profile_b1600.yaml` | 7 profiling runs with vLLM's per-iteration log (Phase 3.4) |
 | `phase4_eventlog_b1600.yaml` | block event log on stable, 30% one-off and drift at their busy rates, plus two runs with the log off to measure its overhead (Phase 4.3) |
+| `phase5_eventlog_more.yaml` | block event logs for 9 more scenarios at their busy rates (burst, drift + one-off, drift every 60 s, alpha 0.6 / 1.2, 800 blocks) for simulator tuning (Phase 5.3) |

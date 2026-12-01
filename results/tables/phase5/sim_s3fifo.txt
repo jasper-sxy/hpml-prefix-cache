@@ -1,0 +1,36 @@
+
+=== drift_lru_r12_log_rep0_20261130-105242  blocks=1600  trace problems {'life_without_free': 9}
+  policy     hit rate  vs real  hit tokens  evictions  free hits diff lives overflow
+  lru          0.5638   0.5638     2088384     112371      44474          0        0
+  slru75       0.6046   0.5638     2239712     102913      53932        596        0
+            {'victims_from_empty': 5117, 'victims_from_probation': 85127, 'victims_from_protected': 17786, 'demotions': 113}
+  s3fifo       0.5921   0.5638     2193408     105807      51038        449        0
+            {'victims_from_small': 57351, 'ghost_hits': 34614, 'moved_to_main': 14975, 'victims_from_main': 48456}
+  s3fifo2      0.5889   0.5638     2181472     106553      50303        445        0
+            {'victims_from_small': 65521, 'ghost_hits': 36817, 'moved_to_main': 5216, 'victims_from_main': 41032}
+  df60         0.6268   0.5638     2321712      97788      59057        701        0
+  belady       0.7132   0.5638     2641920      77774      79071        849        0
+
+=== oneoff30_lru_r8_log_rep0_20261130-104032  blocks=1600  trace problems {'life_without_free': 3}
+  policy     hit rate  vs real  hit tokens  evictions  free hits diff lives overflow
+  lru          0.3162   0.3162      785760     113285      24007          0        0
+  slru75       0.3930   0.3162      976640     101355      35937        377        0
+            {'victims_from_empty': 3948, 'victims_from_probation': 94800, 'victims_from_protected': 6555}
+  s3fifo       0.3722   0.3162      924720     104600      32692        299        0
+            {'victims_from_small': 89908, 'ghost_hits': 8786, 'moved_to_main': 6804, 'victims_from_main': 14692}
+  s3fifo2      0.3633   0.3162      902768     105972      31320        291        0
+            {'victims_from_small': 94696, 'ghost_hits': 10319, 'moved_to_main': 1834, 'victims_from_main': 11276}
+  df60         0.4191   0.3162     1041312      97313      39979        445        0
+  belady       0.4669   0.3162     1160144      89886      47406        546        0
+
+=== stable_lru_r12_log_rep0_20261130-102819  blocks=1600  trace problems {'life_without_free': 17}
+  policy     hit rate  vs real  hit tokens  evictions  free hits diff lives overflow
+  lru          0.5636   0.5636     2087536     112418      44227          0        0
+  slru75       0.6052   0.5636     2241696     102783      53862        600        0
+            {'victims_from_empty': 5120, 'victims_from_probation': 85227, 'victims_from_protected': 17556, 'demotions': 114}
+  s3fifo       0.5939   0.5636     2200112     105384      51261        444        0
+            {'victims_from_small': 56926, 'ghost_hits': 34351, 'moved_to_main': 15238, 'victims_from_main': 48458}
+  s3fifo2      0.5907   0.5636     2188064     106137      50515        444        0
+            {'victims_from_small': 65365, 'ghost_hits': 36588, 'moved_to_main': 5203, 'victims_from_main': 40772}
+  df60         0.6407   0.5636     2373152      94567      62078        727        0
+  belady       0.7132   0.5636     2641872      77772      78873        844        0

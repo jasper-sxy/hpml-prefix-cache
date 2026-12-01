@@ -149,3 +149,12 @@ def test_frequency_keeps_the_popular_block():
     for name in ("lfu", "df60"):
         s = Simulator(3, policies.make(name)).run(lives, actions)
         assert s["hit_tokens"] == 32, name  # evicts y0 (count 1) instead of x0 (count 2)
+
+
+def test_s3fifo_moves_a_hit_block_to_main():
+    lives, actions = _toy([["x0"], ["x0"], ["y0"], ["z0", "z1", "z2"], ["x0"]])
+    s1 = Simulator(5, policies.make("s3fifo")).run(lives, actions)
+    s2 = Simulator(5, policies.make("s3fifo2")).run(lives, actions)
+    assert s1["hit_tokens"] == 32  # x0 (hit once) moved to main, y0 evicted
+    assert s2["hit_tokens"] == 16  # the paper's rule needs two hits: x0 evicted
+    assert s1["policy_stats"]["moved_to_main"] == 1

@@ -128,3 +128,24 @@ def test_slru_protects_a_block_that_was_hit():
     assert slru["hit_tokens"] == 32          # SLRU evicted y0 (never hit) instead
     # LRU also has to recompute x0 at the end, which evicts one more block
     assert (lru["evictions"], slru["evictions"]) == (2, 1)
+
+
+def test_ghost_protects_content_that_came_back():
+    # 3 usable blocks. x0 is evicted, then computed again (a ghost hit), then
+    # newer never-hit blocks compete with it; finally x0 is asked for again.
+    lives, actions = _toy([["x0"], ["a0", "a1", "a2"], ["x0"], ["c0", "c1"], ["d0"], ["x0"]])
+    plain = Simulator(4, policies.make("slru50")).run(lives, actions)
+    ghost = Simulator(4, policies.make("slru50g")).run(lives, actions)
+    assert plain["hit_tokens"] == 0
+    assert ghost["hit_tokens"] == 16
+    assert ghost["policy_stats"]["ghost_hits"] == 1
+
+
+def test_frequency_keeps_the_popular_block():
+    # 2 usable blocks. x0 is used twice, y0 once; z0 needs one block.
+    lives, actions = _toy([["x0"], ["x0"], ["y0"], ["z0"], ["x0"]])
+    lru = Simulator(3, policies.make("lru")).run(lives, actions)
+    assert lru["hit_tokens"] == 16  # only the second x0; LRU then evicts x0
+    for name in ("lfu", "df60"):
+        s = Simulator(3, policies.make(name)).run(lives, actions)
+        assert s["hit_tokens"] == 32, name  # evicts y0 (count 1) instead of x0 (count 2)

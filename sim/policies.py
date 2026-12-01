@@ -3,8 +3,8 @@
 A policy only orders the free blocks (ref_cnt == 0); blocks in use are never
 in it, exactly as in vLLM. The simulator calls:
 
-    attach(sim)         once; sim.now (current log line), sim.hash[b], sim.pos[b],
-                        sim.table (hash -> blocks holding it) are readable
+    attach(sim)         once; sim.now (current log line), sim.t (its time in s),
+                        sim.hash[b], sim.pos[b], sim.table (hash -> blocks) are readable
     init(blocks)        all blocks, empty, at start (in id order)
     remove(block)       a free cached block was hit and leaves the free set
     pop()               choose the block to reuse for new data (the victim)
@@ -12,6 +12,7 @@ in it, exactly as in vLLM. The simulator calls:
     prepend_n(blocks)   freed blocks without a hash (reused first by every policy)
     on_hit(block)       a block was hit (whether it was free or in use)
     on_alloc(block)     a block was just handed out for new data
+    on_register(block)  a block just got its hash (sim.hash[block])
     on_admit(chain, k, kmax)  a request was admitted; chain[:k] hit, lookup
                         stopped at k, and positions >= kmax can never hit
     __len__()           number of free blocks
@@ -19,6 +20,7 @@ in it, exactly as in vLLM. The simulator calls:
 import bisect
 import collections
 import heapq
+import math
 
 INF = float("inf")
 
@@ -33,6 +35,9 @@ class Policy:
         pass
 
     def on_alloc(self, b):
+        pass
+
+    def on_register(self, b):
         pass
 
     def on_admit(self, chain, k, kmax):
@@ -150,14 +155,20 @@ class SLRU(Policy):
     the empty blocks first, then the head of probation, then of protected.
     A block's hit count restarts when it is reused for new data.
 
+    With ghost=True it also remembers the hashes of the last N evicted blocks
+    (N = number of blocks); content that is computed again while its hash is
+    still remembered counts as hit once, so it goes to protected when freed.
+    This carries popularity beyond the ~2 s a block lives in the free queue.
+
     The cap is a fraction of all blocks, as in the planned vLLM patch
     (KV_SLRU_PROTECTED_FRAC). Under load many blocks are in use, so a large
     cap may never be reached; then hit blocks are simply evicted last.
     """
 
-    def __init__(self, frac=0.5):
+    def __init__(self, frac=0.5, ghost=False):
         self.frac = frac
-        self.name = f"slru{round(frac * 100)}"
+        self.ghost_on = ghost
+        self.name = f"slru{round(frac * 100)}" + ("g" if ghost else "")
 
     def init(self, blocks):
         self.cap = int(self.frac * len(blocks))
@@ -167,6 +178,8 @@ class SLRU(Policy):
         self.hits = collections.Counter()
         self.where = {}
         self.stats = collections.Counter()  # where victims came from
+        self.ghost = collections.OrderedDict()  # recently evicted hashes
+        self.ghost_cap = len(blocks)
 
     def __len__(self):
         return len(self.empty) + len(self.prob) + len(self.prot)
@@ -180,6 +193,11 @@ class SLRU(Policy):
                 b = q.popitem(last=False)[0]
                 self.where.pop(b, None)
                 self.stats["victims_from_" + name] += 1
+                h = self.sim.hash[b]
+                if self.ghost_on and h is not None:
+                    self.ghost[h] = None
+                    if len(self.ghost) > self.ghost_cap:
+                        self.ghost.popitem(last=False)
                 return b
         raise IndexError("no free block")
 
@@ -206,6 +224,92 @@ class SLRU(Policy):
     def on_alloc(self, b):
         self.hits[b] = 0
 
+    def on_register(self, b):
+        # Ghost hit: this content was evicted recently and is needed again, so
+        # treat it like a hit block (it goes to protected when freed).
+        h = self.sim.hash[b]
+        if self.ghost_on and h in self.ghost:
+            del self.ghost[h]
+            self.hits[b] += 1
+            self.stats["ghost_hits"] += 1
+
+
+class DecayedFrequency(Policy):
+    """Evict the free block whose hash has the lowest decayed access count.
+
+    Every time a hash is needed (each prompt block an admission asks for, hit
+    or not, and each newly registered hash seen for the first time) its count
+    becomes f * exp(-lam * dt) + 1, dt = seconds since its last access.
+    Counts are kept for all hashes, including evicted ones, so popularity
+    survives eviction. half_life = ln 2 / lam; half_life=None means no decay
+    (LFU over the whole history).
+
+    Comparing f * exp(-lam * (now - t_last)) across blocks is the same as
+    comparing log f + lam * t_last, which does not change with time, so a
+    heap works. A parent is needed whenever its child is, so its count is
+    never lower: chain tails go first; ties go to the deeper block.
+    """
+
+    def __init__(self, half_life=None):
+        self.lam = 0.0 if half_life is None else math.log(2) / half_life
+        self.name = "lfu" if half_life is None else f"df{half_life:g}"
+
+    def init(self, blocks):
+        self.empty = collections.deque(blocks)
+        self.f = {}       # hash -> (count at t_last, t_last)
+        self.heap = []
+        self.entry = {}   # free cached block -> current heap entry id
+        self.counter = 0
+
+    def __len__(self):
+        return len(self.empty) + len(self.entry)
+
+    def _bump(self, h):
+        t = self.sim.t
+        c, t0 = self.f.get(h, (0.0, t))
+        self.f[h] = (c * math.exp(-self.lam * (t - t0)) + 1.0, t)
+
+    def _key(self, h):
+        c, t0 = self.f.get(h, (1.0, self.sim.t))
+        return math.log(c) + self.lam * t0
+
+    def _push(self, b):
+        self.counter += 1
+        self.entry[b] = self.counter
+        heapq.heappush(self.heap, (self._key(self.sim.hash[b]), -self.sim.pos[b], self.counter, b))
+
+    def remove(self, b):
+        del self.entry[b]
+
+    def pop(self):
+        if self.empty:
+            return self.empty.popleft()
+        while True:
+            _, _, c, b = heapq.heappop(self.heap)
+            if self.entry.get(b) == c:
+                del self.entry[b]
+                return b
+
+    def append_n(self, blocks):
+        for b in blocks:
+            self._push(b)
+
+    def prepend_n(self, blocks):
+        for b in reversed(blocks):
+            self.empty.appendleft(b)
+
+    def on_admit(self, chain, k, kmax):
+        for h in chain[:kmax]:
+            self._bump(h)
+            for b in self.sim.table.get(h, ()):
+                if b in self.entry:  # still free (lookup stopped earlier): re-rank
+                    self._push(b)
+
+    def on_register(self, b):
+        h = self.sim.hash[b]
+        if h not in self.f:  # e.g. decode blocks; prompt blocks were counted at admission
+            self._bump(h)
+
 
 POLICIES = {
     "lru": LRU,
@@ -213,6 +317,12 @@ POLICIES = {
     "slru25": lambda: SLRU(0.25),
     "slru50": lambda: SLRU(0.50),
     "slru75": lambda: SLRU(0.75),
+    "slru50g": lambda: SLRU(0.50, ghost=True),
+    "slru75g": lambda: SLRU(0.75, ghost=True),
+    "lfu": lambda: DecayedFrequency(None),
+    "df2": lambda: DecayedFrequency(2),
+    "df10": lambda: DecayedFrequency(10),
+    "df60": lambda: DecayedFrequency(60),
 }
 NEEDS_FUTURE = {"belady"}
 

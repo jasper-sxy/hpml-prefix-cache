@@ -37,6 +37,7 @@ class Simulator:
         self.hash = [None] * (self.n + 1)
         self.pos = [-1] * (self.n + 1)      # chain position of the cached hash
         self.now = -1                        # line number of the action being replayed
+        self.t = 0.0                         # its time in seconds (line number if no times)
         self.ref = [0] * (self.n + 1)
         self.table = {}                      # hash -> {block: None}, insertion order
         policy.attach(self)
@@ -71,6 +72,7 @@ class Simulator:
         self.hash[b] = h
         self.pos[b] = pos
         self.table.setdefault(h, {})[b] = None
+        self.policy.on_register(b)
 
     def _touch(self, b):
         if self.ref[b] == 0:
@@ -82,13 +84,14 @@ class Simulator:
         self.policy.on_hit(b)
 
     # --- replay ------------------------------------------------------------------
-    def run(self, lives, actions):
+    def run(self, lives, actions, times=None):
         blocks = [None] * len(lives)    # per life: its blocks in token order
         unhashed = [None] * len(lives)  # per life: extra blocks still without a hash
         k_sim = [0] * len(lives)
         st = self.stats
         for seq, kind, li, arg in actions:
             self.now = seq
+            self.t = times[seq] if times is not None else float(seq)
             life = lives[li]
             if kind == "admit":
                 k = 0
@@ -181,14 +184,14 @@ def main():
         if os.path.isdir(path):
             path = os.path.join(path, "kv_events.tsv")
         for f in sorted(glob.glob(path)):
-            lives, actions, problems = logtrace.load(f)
+            lives, actions, problems, times = logtrace.load(f, with_times=True)
             run = os.path.basename(os.path.dirname(os.path.abspath(f)))
             print(f"\n=== {run}  blocks={a.blocks}  trace problems {dict(problems)}")
             print(f"  {'policy':10s}{'hit rate':>9s}{'vs real':>9s}{'hit tokens':>12s}{'evictions':>11s}"
                   f"{'free hits':>11s}{'diff lives':>11s}{'overflow':>9s}")
             for n in names:
                 pol = policies.make(n, lives=lives, actions=actions)
-                s = Simulator(a.blocks, pol).run(lives, actions)
+                s = Simulator(a.blocks, pol).run(lives, actions, times)
                 s["log"] = run
                 s["trace_problems"] = dict(problems)
                 out.append(s)

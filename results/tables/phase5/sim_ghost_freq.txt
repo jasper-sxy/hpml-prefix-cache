@@ -1,0 +1,45 @@
+
+=== drift_lru_r12_log_rep0_20261130-105242  blocks=1600  trace problems {'life_without_free': 9}
+  policy     hit rate  vs real  hit tokens  evictions  free hits diff lives overflow
+  lru          0.5638   0.5638     2088384     112371      44474          0        0
+  slru75       0.6046   0.5638     2239712     102913      53932        596        0
+            {'victims_from_empty': 5117, 'victims_from_probation': 85127, 'victims_from_protected': 17786, 'demotions': 113}
+  slru50g      0.5932   0.5638     2197488     105552      51293        391        0
+            {'victims_from_empty': 5117, 'victims_from_probation': 77368, 'ghost_hits': 45836, 'demotions': 27391, 'victims_from_protected': 28184}
+  slru75g      0.5946   0.5638     2202544     105236      51609        445        0
+            {'victims_from_empty': 5117, 'victims_from_probation': 55953, 'ghost_hits': 45959, 'victims_from_protected': 49283, 'demotions': 2026}
+  lfu          0.6200   0.5638     2296688      99351      57494        748        0
+  df2          0.6017   0.5638     2228800     103595      53250        348        0
+  df10         0.6274   0.5638     2323888      97652      59193        652        0
+  df60         0.6268   0.5638     2321712      97788      59057        701        0
+  belady       0.7132   0.5638     2641920      77774      79071        849        0
+
+=== oneoff30_lru_r8_log_rep0_20261130-104032  blocks=1600  trace problems {'life_without_free': 3}
+  policy     hit rate  vs real  hit tokens  evictions  free hits diff lives overflow
+  lru          0.3162   0.3162      785760     113285      24007          0        0
+  slru75       0.3930   0.3162      976640     101355      35937        377        0
+            {'victims_from_empty': 3948, 'victims_from_probation': 94800, 'victims_from_protected': 6555}
+  slru50g      0.3828   0.3162      951136     102949      34343        343        0
+            {'victims_from_empty': 3948, 'victims_from_probation': 94233, 'ghost_hits': 13077, 'demotions': 8455, 'victims_from_protected': 8716}
+  slru75g      0.3898   0.3162      968560     101860      35432        376        0
+            {'victims_from_empty': 3948, 'victims_from_probation': 86623, 'ghost_hits': 12740, 'victims_from_protected': 15237, 'demotions': 193}
+  lfu          0.4184   0.3162     1039680      97415      39877        477        0
+  df2          0.3442   0.3162      855376     108934      28358        108        0
+  df10         0.4105   0.3162     1019920      98650      38642        397        0
+  df60         0.4191   0.3162     1041312      97313      39979        445        0
+  belady       0.4669   0.3162     1160144      89886      47406        546        0
+
+=== stable_lru_r12_log_rep0_20261130-102819  blocks=1600  trace problems {'life_without_free': 17}
+  policy     hit rate  vs real  hit tokens  evictions  free hits diff lives overflow
+  lru          0.5636   0.5636     2087536     112418      44227          0        0
+  slru75       0.6052   0.5636     2241696     102783      53862        600        0
+            {'victims_from_empty': 5120, 'victims_from_probation': 85227, 'victims_from_protected': 17556, 'demotions': 114}
+  slru50g      0.5935   0.5636     2198656     105473      51172        398        0
+            {'victims_from_empty': 5120, 'victims_from_probation': 77539, 'ghost_hits': 45853, 'demotions': 27451, 'victims_from_protected': 27934}
+  slru75g      0.5942   0.5636     2201168     105316      51329        449        0
+            {'victims_from_empty': 5120, 'victims_from_probation': 55993, 'ghost_hits': 46209, 'victims_from_protected': 49323, 'demotions': 2036}
+  lfu          0.6413   0.5636     2375472      94422      62223        769        0
+  df2          0.6021   0.5636     2230496     103483      53162        347        0
+  df10         0.6309   0.5636     2336912      96832      59813        664        0
+  df60         0.6407   0.5636     2373152      94567      62078        727        0
+  belady       0.7132   0.5636     2641872      77772      78873        844        0

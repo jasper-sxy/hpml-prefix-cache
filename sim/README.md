@@ -41,6 +41,7 @@ the GPU (Phases 6 and 7).
 | `oracle_pop` | reference for the gap analysis: knows how many admissions in the current popularity phase need each hash (true popularity), not when they come; needs `align.py` (run directories with `requests.jsonl`) |
 | `dfNNq` | decayed frequency (half-life NN s) that also protects free blocks needed by requests already waiting in the queue (vLLM knows their hashes on arrival); needs `align.py` |
 | `dfNNlaH` | oracle lookahead: decayed frequency that protects blocks needed by any admission in the next H seconds (e.g. `df30la1`); measures what H seconds of advance notice would be worth |
+| `dfNNhHkK[pP]` | realistic application hints: H s before each request is sent, the application names K candidate documents (the one it uses plus K-1 it will not, like a shortlist before reranking); with `pP` only P% of requests send hints. E.g. `df30h0.5k5`, `df30h0.5k5p50`; needs `align.py` |
 | `belady` | offline reference: evict the free block whose hash is needed furthest in the future (ties: deeper block first). It knows the real run's future admissions, so it is a ceiling for comparison, not a deployable policy; with prefix chains and fixed timing it is a close reference rather than a proven optimum. |
 
 ## Usage

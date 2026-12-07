@@ -1,0 +1,16 @@
+# Phase 6.1: the eviction-policy interface on the GPU.
+# KV_EVICT_POLICY=lru_iface is native LRU rewritten on the new interface: it must give
+# exactly what native LRU gives (checked by replaying its event log in the simulator with
+# LRU), at about the same speed. Stable dev trace, 1600 blocks, 12 req/s (as Phase 4.3).
+#   stable_r12_lru / stable_r12_lruiface   back to back, log off: speed of the interface
+#   stable_r12_lruiface_log                log on: block-by-block check in the simulator
+name: phase6_iface
+defaults:
+  model: Qwen/Qwen2.5-3B-Instruct
+  num_gpu_blocks: 1600
+  prefix_caching: true
+  trace: workload/traces/Qwen__Qwen2.5-3B-Instruct/L1024_a0.9_r12.0_T300_s0.jsonl
+runs:
+  - {label: stable_r12_lru, policy: lru}
+  - {label: stable_r12_lruiface, policy: lru_iface}
+  - {label: stable_r12_lruiface_log, policy: lru_iface, event_log: true}

@@ -97,3 +97,34 @@ Follow-up questions (answers checked by `tests/v1/core/test_kv_event_log.py`):
 - **The event log (Phase 4.2) hooks into these same functions:**
   `get_new_blocks` (A), `_maybe_evict_cached_block` (E), `cache_full_blocks`
   (C), `touch` (H), `free_blocks` (F), plus the admission statistics (Q).
+
+## Phase 6: the eviction-policy interface in our fork
+
+`vllm/v1/core/evict_policy.py` lets an environment variable choose what orders
+the free blocks of the GPU pool:
+
+| `KV_EVICT_POLICY` | What orders the free blocks |
+|---|---|
+| unset or `lru` | the original `FreeKVCacheBlockQueue`, untouched; no hook is called |
+| `lru_iface` | LRU rewritten on the interface (must match `lru` exactly; used for tests and to measure the interface's own cost) |
+| later steps | decayed frequency (our method), segmented LRU, S3-FIFO |
+
+A policy object takes the queue's place in `BlockPool` and offers the same
+methods (`popleft_n`, `remove`, `append_n`, `prepend_n`, `num_free_blocks`,
+`get_all_free_blocks`). It also receives hooks, all skipped when the policy is
+native LRU:
+
+| Hook | Called from | When |
+|---|---|---|
+| `on_hit(block)` | `BlockPool.touch` | a cached block was hit (free or in use) |
+| `on_alloc(block)` | `BlockPool.get_new_blocks` | a block was reused for new data (its old hash is gone) |
+| `on_register(block)` | `BlockPool.cache_full_blocks` | a block got its hash |
+| `on_admit(request, hit_tokens)` | `KVCacheManager.allocate_slots` | a waiting or preempted request is admitted (after the capacity check, before its hits are touched) |
+| `on_arrive(request)` | `Scheduler.add_request` | a new request starts waiting |
+| `on_leave(request)` | `KVCacheManager.free` / `pop_blocks_for_free` | the request is done or aborted |
+| `on_reset()` | `BlockPool.reset_prefix_cache` | the whole cache was cleared |
+
+These are the same points the simulator's policies see (`sim/policies.py`), so
+each policy can be ported line by line and checked block by block against the
+simulator. Only the GPU pool uses a policy; CPU pools (KV offloading) keep the
+queue, and offloading is not supported with a non-LRU policy.

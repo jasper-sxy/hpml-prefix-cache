@@ -32,7 +32,7 @@ DEFAULTS = {
     "model": "Qwen/Qwen2.5-3B-Instruct",
     "num_gpu_blocks": 800,
     "prefix_caching": True,
-    "policy": "lru",  # exported as KV_EVICT_POLICY; vLLM ignores it until Phase 6
+    "policy": "lru",  # exported as KV_EVICT_POLICY (fork, Phase 6): lru (native) | lru_iface | ...
     "max_model_len": 4096,
     "max_num_seqs": 64,
     "block_size": 16,

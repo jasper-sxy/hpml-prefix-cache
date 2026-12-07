@@ -1,0 +1,32 @@
+== policy line in server.log (lru: none; lru_iface: one)
+  stable_r12_lru_rep0_20261207-111214                          
+  stable_r12_lruiface_rep0_20261207-111820                     KV eviction policy: lru_iface 
+  stable_r12_lruiface_log_rep0_20261207-112424                 KV eviction policy: lru_iface 
+
+== event log checks (lru_iface run)
+
+=== stable_r12_lruiface_log_rep0_20261207-112424  (42.7 MB, 307.1 s)
+  checks: FAIL  {'queries_match_metrics': False, 'hits_match_metrics': False, 'per_request_hits_match': True, 'evictions_match_registrations': True}
+    log vs /metrics: queries 3701131 vs 3704255.0, hits 2085424 vs 2087504.0
+    requests 3551, hit mismatches 0, unmatched evictions 0, preempted admissions 3
+  token hit rate 0.5635  events {'A': 117451, 'C': 113916, 'E': 112334, 'F': 161109, 'H': 130532, 'Q': 3554}
+  hits on free blocks 44609, on blocks in use 85923, duplicate registrations 2415
+  evicted prompt   98990: never hit 0.6687, recomputed later 0.9576 (1516640 tokens), comeback gap s {'p10': 0.633, 'p50': 5.8, 'p90': 27.534}
+
+== replay the lru_iface log in the simulator with LRU (must equal the real run)
+=== stable_r12_lruiface_log_rep0_20261207-112424  blocks=1600  trace problems {'life_without_free': 16}
+  policy     hit rate  vs real  hit tokens  evictions  free hits diff lives overflow
+  lru          0.5635   0.5635     2085424     112333      44609          0        0
+  sim hit rate 0.5635  real 0.5635  lives that differ 0  ->  IDENTICAL
+
+== speed: native lru vs lru_iface (log off, back to back; one run each, so expect noise)
+
+=== stable_r12
+                         lru  lruiface   change
+  goodput req/s       11.579    11.586    +0.1%
+  SLO attainment      0.9795      0.98    +0.1%
+  TTFT p50 ms         108.76    108.31    -0.4%
+  TTFT p99 ms         379.92    376.55    -0.9%
+  TPOT p50 ms          18.16     18.17    +0.1%
+  TPOT p99 ms           30.5     30.62    +0.4%
+  token hit rate      0.5636    0.5635    -0.0%

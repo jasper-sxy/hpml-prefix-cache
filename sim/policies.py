@@ -21,6 +21,7 @@ import bisect
 import collections
 import heapq
 import math
+import random
 import re
 
 INF = float("inf")
@@ -314,51 +315,88 @@ class DecayedFrequency(Policy):
 
 class LookaheadDF(DecayedFrequency):
     """Decayed frequency that also protects blocks needed by requests it can
-    already see coming. Two sources of that "near future":
+    already see coming. A free block whose hash such a request needs is
+    evicted only after every unprotected free block; within each group the
+    decayed-frequency order applies. Each request's protection starts when it
+    becomes visible and ends when it is admitted. Three sources:
 
-      queue=True     requests that have arrived but are not admitted yet (vLLM
-                     knows their block hashes from arrival on, so this one is
-                     deployable); arrival times come from sim/align.py.
-      horizon=H      oracle: every admission in the next H seconds (an upper
-                     bound for what a lookahead of H seconds could give).
-
-    A free block whose hash such a request needs is evicted only after every
-    unprotected free block; among themselves, both groups use the decayed
-    frequency order.
+      mode="queue"    requests that have arrived but are not admitted yet
+                      (vLLM knows their hashes from arrival on: deployable).
+      mode="horizon"  oracle: every admission in the next H seconds (what H
+                      seconds of perfect advance notice would be worth).
+      mode="hint"     realistic application hints: H seconds before a request
+                      is sent, the application names k candidate documents
+                      (the one it will use plus k - 1 it will not, like the
+                      shortlist before reranking); only a fraction `coverage`
+                      of requests sends hints. Hints cover document prefixes.
+    queue and hint need arrival times from sim/align.py.
     """
 
-    def __init__(self, half_life, lives, actions, times=None, ctx=None, queue=False, horizon=None):
+    def __init__(self, half_life, lives, actions, ctx=None, mode="queue", horizon=0.0,
+                 k=1, coverage=1.0, seed=0):
         super().__init__(half_life)
-        self.name = f"df{half_life:g}" + ("q" if queue else f"la{horizon:g}")
-        windows = []  # (start time, admission line, life)
-        for seq, kind, li, _ in actions:
-            if kind != "admit":
-                continue
-            if queue:
-                if ctx is None or li not in ctx["arrival"]:
-                    continue
-                start = ctx["arrival"][li]
-            else:
-                start = None  # filled from the admission time once the run's clock is known
-            windows.append((start, seq, li))
-        self.lives, self.queue, self.horizon, self.windows = lives, queue, horizon, windows
+        self.mode, self.horizon = mode, horizon
+        if mode == "queue":
+            self.name = f"df{half_life:g}q"
+        elif mode == "horizon":
+            self.name = f"df{half_life:g}la{horizon:g}"
+        else:
+            self.name = f"df{half_life:g}h{horizon:g}k{k}" + ("" if coverage >= 1 else f"p{round(coverage * 100)}")
+        self.lives, self.actions, self.ctx = lives, actions, ctx
+        self.k, self.coverage, self.seed = k, coverage, seed
 
     def init(self, blocks):
         super().init(blocks)
-        self.pending = collections.Counter()  # hash -> requests in sight that need it
+        self.pending = collections.Counter()  # hash -> visible requests that need it
+        self.active = {}                       # life -> hashes it is protecting
         self.order = None
         self.ptr = 0
         self.stats = collections.Counter()
 
+    def _full(self, life):
+        return life.chain[:min(life.max_hit_blocks, len(life.chain))]
+
     def _prepare(self):
-        times = self.sim.times
+        lives, ctx, times = self.lives, self.ctx, self.sim.times
         rows = []
-        for start, seq, li in self.windows:
-            admit_t = times[seq] if times is not None else float(seq)
-            st = start if self.queue else admit_t - self.horizon
-            if st < admit_t:
-                rows.append((st, li))
-        rows.sort()
+        if self.mode == "hint":
+            rng = random.Random(self.seed)
+            arrival, row = ctx["arrival"], ctx["row"]
+            firsts = [li for seq, kind, li, _ in self.actions
+                      if kind == "admit" and not lives[li].preempted and li in row]
+
+            def doc_prefix(li):
+                n = row[li].get("prefix_len") or 0
+                return lives[li].chain[:max(0, min(n // 16, len(lives[li].chain)))]
+
+            for li in firsts:
+                if rng.random() >= self.coverage:
+                    continue
+                hashes = list(doc_prefix(li))
+                doc = row[li].get("doc_id")
+                tries = 0
+                decoys = 0
+                while decoys < self.k - 1 and tries < 20 * self.k:
+                    tries += 1
+                    other = rng.choice(firsts)  # popularity-weighted: a random request's document
+                    if row[other].get("doc_id") == doc:
+                        continue
+                    hashes += doc_prefix(other)
+                    decoys += 1
+                rows.append((arrival[li] - self.horizon, li, list(dict.fromkeys(hashes))))
+        else:
+            for seq, kind, li, _ in self.actions:
+                if kind != "admit":
+                    continue
+                if self.mode == "queue":
+                    if ctx is None or li not in ctx["arrival"]:
+                        continue
+                    st = ctx["arrival"][li]
+                else:
+                    admit_t = times[seq] if times is not None else float(seq)
+                    st = admit_t - self.horizon
+                rows.append((st, li, list(dict.fromkeys(self._full(lives[li])))))
+        rows.sort(key=lambda r: r[0])
         self.order = rows
 
     def _advance(self):
@@ -366,9 +404,13 @@ class LookaheadDF(DecayedFrequency):
             self._prepare()
         t = self.sim.t
         while self.ptr < len(self.order) and self.order[self.ptr][0] <= t:
-            life = self.lives[self.order[self.ptr][1]]
+            _, li, hashes = self.order[self.ptr]
             self.ptr += 1
-            for h in life.chain[:min(life.max_hit_blocks, len(life.chain))]:
+            if li in self.active:
+                continue
+            self.active[li] = hashes
+            self.stats["hinted_requests"] += 1
+            for h in hashes:
                 self.pending[h] += 1
                 if self.pending[h] == 1:
                     for b in self.sim.table.get(h, ()):
@@ -400,11 +442,17 @@ class LookaheadDF(DecayedFrequency):
 
     def on_admit(self, chain, k, kmax):
         self._advance()
-        # this request is in now: release what it was holding in sight
-        for h in chain[:kmax]:
-            if self.pending.get(h, 0) > 0:
-                self.pending[h] -= 1
+        released = []
+        for h in self.active.pop(getattr(self.sim, "cur_life", None), ()):
+            self.pending[h] -= 1
+            if self.pending[h] == 0:
+                del self.pending[h]
+                released.append(h)
         super().on_admit(chain, k, kmax)
+        for h in released:  # no longer protected: re-rank the free blocks holding them
+            for b in self.sim.table.get(h, ()):
+                if b in self.entry:
+                    self._push(b)
 
 
 class S3FIFO(Policy):
@@ -618,7 +666,8 @@ NEEDS_ALIGN = {"oracle_pop"}  # need sim/align.py's match of admissions to sent 
 
 
 def needs_align(name):
-    return name in NEEDS_ALIGN or re.fullmatch(r"df\d+(?:\.\d+)?q", name) is not None
+    return (name in NEEDS_ALIGN
+            or re.fullmatch(r"df\d+(?:\.\d+)?(q|h\d+(?:\.\d+)?k\d+(p\d+)?)", name) is not None)
 
 
 def make(name, lives=None, actions=None, ctx=None, **kw):
@@ -643,8 +692,15 @@ def make(name, lives=None, actions=None, ctx=None, **kw):
     if m:
         if ctx is None:
             raise ValueError(f"{name} needs the alignment context (sim/align.py)")
-        return LookaheadDF(float(m.group(1)), lives, actions, ctx=ctx, queue=True)
+        return LookaheadDF(float(m.group(1)), lives, actions, ctx=ctx, mode="queue")
     m = re.fullmatch(r"df(\d+(?:\.\d+)?)la(\d+(?:\.\d+)?)", name)
     if m:
-        return LookaheadDF(float(m.group(1)), lives, actions, horizon=float(m.group(2)))
+        return LookaheadDF(float(m.group(1)), lives, actions, mode="horizon", horizon=float(m.group(2)))
+    m = re.fullmatch(r"df(\d+(?:\.\d+)?)h(\d+(?:\.\d+)?)k(\d+)(?:p(\d+))?", name)
+    if m:
+        if ctx is None:
+            raise ValueError(f"{name} needs the alignment context (sim/align.py)")
+        cov = int(m.group(4)) / 100 if m.group(4) else 1.0
+        return LookaheadDF(float(m.group(1)), lives, actions, ctx=ctx, mode="hint",
+                           horizon=float(m.group(2)), k=int(m.group(3)), coverage=cov)
     raise KeyError(name)

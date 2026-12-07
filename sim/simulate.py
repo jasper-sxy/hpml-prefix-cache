@@ -114,6 +114,7 @@ class Simulator:
                     mine.append(b)
                     st["extra_prompt_blocks"] += 1
                 blocks[li], unhashed[li], k_sim[li] = mine, [], k
+                self.cur_life = li
                 self.policy.on_admit(life.chain, k, kmax)
                 if not life.preempted:
                     st["queries"] += life.n_tokens

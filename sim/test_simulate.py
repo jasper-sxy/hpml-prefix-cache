@@ -181,7 +181,7 @@ def _write_run(tmp_path, chains, send_order=None):
         for p, h in enumerate(chain):
             e("C", req, 1, p, h)
         e("Q", req, extra=f"{n},0,0")
-        rows.append({"req_id": i, "doc_id": chain[0], "phase": "before",
+        rows.append({"req_id": i, "doc_id": chain[0], "phase": "before", "prefix_len": 16 * len(chain),
                      "start_s": t[0] - 1.0 - 0.005, "prompt_tokens": n})
         for p in reversed(range(len(chain))):
             e("F", req, 1, p, chain[p], "tail")
@@ -238,3 +238,19 @@ def test_lookahead_protects_what_the_next_request_needs():
     la = Simulator(3, policies.make("df30la100", lives=lives, actions=actions)).run(lives, actions)
     assert df["hit_tokens"] == 16   # frequency keeps y0 and evicts x0
     assert la["hit_tokens"] == 32   # it sees x0 coming and evicts y0 instead
+
+
+def test_hint_protects_the_hinted_document(tmp_path):
+    import align
+    # same story as the lookahead test (every request here also takes a partial
+    # block, hence 3 usable blocks), but the warning comes as an application hint
+    # 1 s before x0's request is sent
+    run = _write_run(tmp_path, [["y0"], ["y0"], ["x0"], ["z0"], ["x0"]])
+    lives, actions, _, times = logtrace.load(run / "kv_events.tsv", with_times=True)
+    ctx = align.align(str(run), lives, actions, times)
+    df = Simulator(4, policies.make("df30")).run(lives, actions, times)
+    hint = Simulator(4, policies.make("df30h1k1", lives=lives, actions=actions, ctx=ctx)).run(lives, actions, times)
+    none = Simulator(4, policies.make("df30h1k1p0", lives=lives, actions=actions, ctx=ctx)).run(lives, actions, times)
+    assert df["hit_tokens"] == 16
+    assert hint["hit_tokens"] == 32
+    assert none["hit_tokens"] == df["hit_tokens"]  # 0% of requests send hints: same as df30

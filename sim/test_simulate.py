@@ -254,3 +254,60 @@ def test_hint_protects_the_hinted_document(tmp_path):
     assert df["hit_tokens"] == 16
     assert hint["hit_tokens"] == 32
     assert none["hit_tokens"] == df["hit_tokens"]  # 0% of requests send hints: same as df30
+
+
+def test_queue_protection_from_logged_arrivals():
+    # a0 is asked for twice, b0 once. A request for b0 arrives (and waits)
+    # before z needs 3 blocks in a 4-block cache: df would evict b0, the
+    # queue-protected version evicts a0 and the waiting request then hits.
+    lives, actions = _toy([["a0"], ["a0"], ["b0"], ["z0", "z1", "z2"], ["b0"]])
+    z_admit = next(a for a in actions if a[1] == "admit" and a[2] == 3)
+    actions.append((z_admit[0] - 0.5, "arrive", 4, None))
+    actions.sort(key=lambda a: a[0])
+    assert policies.needs_align("df30q", actions) is False
+    df = Simulator(5, policies.make("df30")).run(lives, actions)
+    q = Simulator(5, policies.make("df30q", lives=lives, actions=actions)).run(lives, actions)
+    assert df["hit_tokens"] == 16      # only a0's second request
+    assert q["hit_tokens"] == 32       # and the waiting request's b0
+    assert q["policy_stats"]["arrivals"] == 1
+
+
+def test_v2_log_release_without_free_lines(tmp_path):
+    # r2 shares r1's only full block and has no block of its own: its release
+    # frees nothing, so only the X line shows it. Without X, r2 would hold the
+    # block forever in the replay.
+    lines = ["# kv_event_log v2\n", "t\tev\treq\tblk\tpos\thash\textra\n"]
+
+    def e(ev, req, blk=-1, pos=-1, h="-", extra=""):
+        lines.append(f"{len(lines)}.0\t{ev}\t{req}\t{blk}\t{pos}\t{h}\t{extra}\n")
+
+    e("W", "r1", extra="16")
+    e("D", "r1", extra="17,0")
+    e("A", "r1", 1)
+    e("A", "r1", 2)
+    e("C", "r1", 1, 0, "a0")
+    e("Q", "r1", extra="17,0,0")
+    e("W", "r2", extra="17")
+    e("D", "r2", extra="17,16")
+    e("H", "r2", 1, 0, "a0", "shared")
+    e("A", "r2", 3)
+    e("Q", "r2", extra="17,16,0")
+    e("X", "r2")
+    e("F", "r2", 3, -1, "-", "head")
+    e("X", "r1")
+    e("F", "r1", 2, -1, "-", "head")
+    e("F", "r1", 1, 0, "a0", "tail")
+    path = tmp_path / "kv_events.tsv"
+    path.write_text("".join(lines))
+    lives, actions, problems, times = logtrace.load(path, with_times=True)
+    assert [l.req for l in lives] == ["r1", "r2"]
+    assert not problems
+    kinds = [(a[1], lives[a[2]].req) for a in actions]
+    assert kinds == [("arrive", "r1"), ("admit", "r1"), ("prompt", "r1"), ("extra", "r1"),
+                     ("arrive", "r2"), ("admit", "r2"), ("extra", "r2"),
+                     ("free", "r2"), ("free", "r1")]
+    assert lives[0].reg_seq == {0: 4}  # registered at its C line
+    sim = Simulator(4, policies.LRU())
+    s = sim.run(lives, actions, times)
+    assert s["lives_hit_differs"] == 0
+    assert sim.ref[1] == 0  # block 1 was released by both

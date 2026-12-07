@@ -1,0 +1,6 @@
+lru hl=30 q=1 vs sim lru: lives 3176, hit rate 0.5582 vs real 0.5582, evictions 5906, differ 0, problems {} -> IDENTICAL
+lru_iface hl=30 q=1 vs sim lru: lives 3176, hit rate 0.5582 vs real 0.5582, evictions 5906, differ 0, problems {} -> IDENTICAL
+df hl=30 q=1 vs sim df30q: lives 3176, hit rate 0.5636 vs real 0.5636, evictions 5821, differ 0, problems {} protected victims vllm=2 sim=2 -> IDENTICAL
+df hl=30 q=0 vs sim df30: lives 3176, hit rate 0.5602 vs real 0.5602, evictions 5874, differ 0, problems {} protected victims vllm=0 sim=None -> IDENTICAL
+df hl=2 q=1 vs sim df2q: lives 3176, hit rate 0.5585 vs real 0.5585, evictions 5901, differ 0, problems {} protected victims vllm=3 sim=3 -> IDENTICAL
+df hl=inf q=1 vs sim lfuq: lives 3176, hit rate 0.5642 vs real 0.5642, evictions 5811, differ 0, problems {} protected victims vllm=2 sim=2 -> IDENTICAL

@@ -48,7 +48,7 @@ def replay(job):
     lives, actions, _, times = logtrace.load(os.path.join(run_dir, "kv_events.tsv"), with_times=True)
     blocks = run_blocks(run_dir)
     ctx = None
-    if any(policies.needs_align(n) for n in names):
+    if any(policies.needs_align(n, actions) for n in names):
         ctx = alignmod.align(run_dir, lives, actions, times)
     out = {}
     for n in names:

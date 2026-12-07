@@ -15,6 +15,8 @@ in it, exactly as in vLLM. The simulator calls:
     on_register(block)  a block just got its hash (sim.hash[block])
     on_admit(chain, k, kmax)  a request was admitted; chain[:k] hit, lookup
                         stopped at k, and positions >= kmax can never hit
+    on_arrive(life)     the request of this (first) life arrived and is waiting
+                        (only in logs that record arrivals, Phase 6 on)
     __len__()           number of free blocks
 """
 import bisect
@@ -43,6 +45,9 @@ class Policy:
         pass
 
     def on_admit(self, chain, k, kmax):
+        pass
+
+    def on_arrive(self, li):
         pass
 
 
@@ -455,6 +460,72 @@ class LookaheadDF(DecayedFrequency):
                     self._push(b)
 
 
+class QueueDF(DecayedFrequency):
+    """Decayed frequency with queue protection, driven by the arrivals the log
+    records (Phase 6 logs): the same rule as LookaheadDF(mode="queue"), but a
+    request's protection starts exactly at its arrival line and ends at its
+    admission, as in our vLLM implementation (vllm/v1/core/evict_policy.py).
+    A replay of a run made with that implementation must match it exactly.
+    """
+
+    def __init__(self, half_life, lives):
+        super().__init__(half_life)
+        self.name = ("lfu" if half_life is None else f"df{half_life:g}") + "q"
+        self.lives = lives
+
+    def init(self, blocks):
+        super().init(blocks)
+        self.pending = {}   # hash -> waiting requests that need it
+        self.active = {}    # life -> its hashes
+        self.stats = collections.Counter()
+
+    def _repush(self, h):
+        for b in self.sim.table.get(h, ()):
+            if b in self.entry:
+                self._push(b)
+
+    def _push(self, b):
+        self.counter += 1
+        self.entry[b] = self.counter
+        h = self.sim.hash[b]
+        prot = 1 if self.pending.get(h) else 0
+        heapq.heappush(self.heap, (prot, self._key(h), -self.sim.pos[b], self.counter, b))
+
+    def pop(self):
+        if self.empty:
+            return self.empty.popleft()
+        while True:
+            prot, _, _, c, b = heapq.heappop(self.heap)
+            if self.entry.get(b) == c:
+                del self.entry[b]
+                if prot:
+                    self.stats["victims_protected"] += 1
+                return b
+
+    def on_arrive(self, li):
+        if li in self.active:
+            return
+        life = self.lives[li]
+        hashes = list(dict.fromkeys(life.chain[:min(life.max_hit_blocks, len(life.chain))]))
+        self.active[li] = hashes
+        self.stats["arrivals"] += 1
+        for h in hashes:
+            self.pending[h] = self.pending.get(h, 0) + 1
+            if self.pending[h] == 1:
+                self._repush(h)
+
+    def on_admit(self, chain, k, kmax):
+        released = []
+        for h in self.active.pop(getattr(self.sim, "cur_life", None), ()):
+            self.pending[h] -= 1
+            if self.pending[h] == 0:
+                del self.pending[h]
+                released.append(h)
+        super().on_admit(chain, k, kmax)
+        for h in released:
+            self._repush(h)
+
+
 class S3FIFO(Policy):
     """S3-FIFO (Yang et al., SOSP'23), adapted to a free-block pool.
 
@@ -665,9 +736,17 @@ NEEDS_FUTURE = {"belady"}
 NEEDS_ALIGN = {"oracle_pop"}  # need sim/align.py's match of admissions to sent requests
 
 
-def needs_align(name):
+def has_arrivals(actions):
+    return actions is not None and any(a[1] == "arrive" for a in actions)
+
+
+def needs_align(name, actions=None):
+    """Whether `name` needs sim/align.py's context. Queue protection (dfNNq,
+    lfuq) does not when the log itself records arrivals (Phase 6 logs)."""
+    if re.fullmatch(r"(?:df\d+(?:\.\d+)?|lfu)q", name):
+        return not has_arrivals(actions)
     return (name in NEEDS_ALIGN
-            or re.fullmatch(r"df\d+(?:\.\d+)?(q|h\d+(?:\.\d+)?k\d+(p\d+)?)", name) is not None)
+            or re.fullmatch(r"df\d+(?:\.\d+)?h\d+(?:\.\d+)?k\d+(p\d+)?", name) is not None)
 
 
 def make(name, lives=None, actions=None, ctx=None, **kw):
@@ -688,7 +767,13 @@ def make(name, lives=None, actions=None, ctx=None, **kw):
     m = re.fullmatch(r"df(\d+(?:\.\d+)?)", name)
     if m:
         return DecayedFrequency(float(m.group(1)))
+    if name == "lfuq":
+        if not has_arrivals(actions):
+            raise ValueError("lfuq needs a log that records arrivals (Phase 6)")
+        return QueueDF(None, lives)
     m = re.fullmatch(r"df(\d+(?:\.\d+)?)q", name)
+    if m and has_arrivals(actions):
+        return QueueDF(float(m.group(1)), lives)
     if m:
         if ctx is None:
             raise ValueError(f"{name} needs the alignment context (sim/align.py)")

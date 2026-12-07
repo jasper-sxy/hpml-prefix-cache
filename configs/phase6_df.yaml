@@ -1,0 +1,16 @@
+# Phase 6.2: our method (decayed frequency, half-life 30 s, queue protection) in vLLM.
+# Stable dev trace, 1600 blocks, 12 req/s (as Phase 4.3 / 6.1).
+#   stable_r12_lru / stable_r12_df30q            back to back, log off: hit rate, goodput, speed
+#   stable_r12_lru_log / stable_r12_df30q_log    log on: each replayed in the simulator with its
+#                                                own policy must match block by block
+name: phase6_df
+defaults:
+  model: Qwen/Qwen2.5-3B-Instruct
+  num_gpu_blocks: 1600
+  prefix_caching: true
+  trace: workload/traces/Qwen__Qwen2.5-3B-Instruct/L1024_a0.9_r12.0_T300_s0.jsonl
+runs:
+  - {label: stable_r12_lru, policy: lru}
+  - {label: stable_r12_df30q, policy: df, env: {KV_EVICT_HALF_LIFE: 30, KV_EVICT_QUEUE_PROTECT: 1}}
+  - {label: stable_r12_lru_log, policy: lru, event_log: true}
+  - {label: stable_r12_df30q_log, policy: df, event_log: true, env: {KV_EVICT_HALF_LIFE: 30, KV_EVICT_QUEUE_PROTECT: 1}}

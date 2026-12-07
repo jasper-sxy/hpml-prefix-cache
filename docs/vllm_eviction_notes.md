@@ -107,7 +107,8 @@ the free blocks of the GPU pool:
 |---|---|
 | unset or `lru` | the original `FreeKVCacheBlockQueue`, untouched; no hook is called |
 | `lru_iface` | LRU rewritten on the interface (must match `lru` exactly; used for tests and to measure the interface's own cost) |
-| later steps | decayed frequency (our method), segmented LRU, S3-FIFO |
+| `df` | decayed frequency (LRFU) with queue protection, our method; `KV_EVICT_HALF_LIFE` (default 30 s, `inf` = LFU) and `KV_EVICT_QUEUE_PROTECT` (default 1) |
+| later steps | segmented LRU, S3-FIFO |
 
 A policy object takes the queue's place in `BlockPool` and offers the same
 methods (`popleft_n`, `remove`, `append_n`, `prepend_n`, `num_free_blocks`,
@@ -118,8 +119,8 @@ native LRU:
 |---|---|---|
 | `on_hit(block)` | `BlockPool.touch` | a cached block was hit (free or in use) |
 | `on_alloc(block)` | `BlockPool.get_new_blocks` | a block was reused for new data (its old hash is gone) |
-| `on_register(block)` | `BlockPool.cache_full_blocks` | a block got its hash |
-| `on_admit(request, hit_tokens)` | `KVCacheManager.allocate_slots` | a waiting or preempted request is admitted (after the capacity check, before its hits are touched) |
+| `on_register(block, now)` | `BlockPool.cache_full_blocks` | a block got its hash |
+| `on_admit(request, hit_tokens, now)` | `KVCacheManager.allocate_slots` | a waiting or preempted request is admitted (after the capacity check, before its hits are touched) |
 | `on_arrive(request)` | `Scheduler.add_request` | a new request starts waiting |
 | `on_leave(request)` | `KVCacheManager.free` / `pop_blocks_for_free` | the request is done or aborted |
 | `on_reset()` | `BlockPool.reset_prefix_cache` | the whole cache was cleared |
@@ -128,3 +129,9 @@ These are the same points the simulator's policies see (`sim/policies.py`), so
 each policy can be ported line by line and checked block by block against the
 simulator. Only the GPU pool uses a policy; CPU pools (KV offloading) keep the
 queue, and offloading is not supported with a non-LRU policy.
+
+`now` is the policy's clock. With the event log on it is the log's own clock (rounded to
+1 µs as written), and the log gets a `D` line at each admission and a `W` line at each
+arrival, so `sim/parity.py` can replay a run with the same policy and must find the same hit
+for every admission.
+

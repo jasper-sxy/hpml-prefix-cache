@@ -127,6 +127,9 @@ class Simulator:
                 if arg < k_sim[li]:
                     continue  # hit here, so no allocation
                 b = self._alloc()
+                cs = life.reg_seq.get(arg)
+                if times is not None and cs is not None:
+                    self.t = times[cs]  # vLLM registers it at its C line
                 self._register(b, life.chain[arg], arg)
                 blocks[li].append(b)
             elif kind == "extra":
@@ -138,6 +141,8 @@ class Simulator:
                     self._register(unhashed[li].pop(0), *arg)
                 else:
                     st["output_without_block"] += 1
+            elif kind == "arrive":
+                self.policy.on_arrive(li)
             elif kind == "free":
                 first, last = [], []
                 for b in reversed(blocks[li]):
@@ -210,7 +215,7 @@ def main():
             print(f"  {'policy':10s}{'hit rate':>9s}{'vs real':>9s}{'hit tokens':>12s}{'evictions':>11s}"
                   f"{'free hits':>11s}{'diff lives':>11s}{'overflow':>9s}")
             ctx = None
-            if any(policies.needs_align(n) for n in names):
+            if any(policies.needs_align(n, actions) for n in names):
                 ctx = alignmod.align(os.path.dirname(os.path.abspath(f)), lives, actions, times)
             for n in names:
                 pol = policies.make(n, lives=lives, actions=actions, ctx=ctx)

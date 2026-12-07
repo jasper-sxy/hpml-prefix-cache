@@ -25,6 +25,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import align as alignmod  # noqa: E402
 import logtrace  # noqa: E402
 import policies  # noqa: E402
 from simulate import Simulator, run_blocks  # noqa: E402
@@ -46,9 +47,13 @@ def replay(job):
     run_dir, names = job
     lives, actions, _, times = logtrace.load(os.path.join(run_dir, "kv_events.tsv"), with_times=True)
     blocks = run_blocks(run_dir)
+    ctx = None
+    if any(policies.needs_align(n) for n in names):
+        ctx = alignmod.align(run_dir, lives, actions, times)
     out = {}
     for n in names:
-        s = Simulator(blocks, policies.make(n, lives=lives, actions=actions)).run(lives, actions, times)
+        pol = policies.make(n, lives=lives, actions=actions, ctx=ctx)
+        s = Simulator(blocks, pol).run(lives, actions, times)
         out[n] = {"hit_rate": s["token_hit_rate"], "overflow": s["overflow_blocks"]}
     return scenario_name(run_dir), blocks, out
 
@@ -61,8 +66,9 @@ def main():
     p.add_argument("--procs", type=int, default=12)
     a = p.parse_args()
     names = ["lru", "belady"] + [n for n in a.policies.split(",") if n not in ("lru", "belady")]
-    for n in names:
-        policies.make(n, lives=[], actions=[])  # fail early on an unknown name
+    for n in names:  # fail early on an unknown name
+        if not policies.needs_align(n):
+            policies.make(n, lives=[], actions=[])
     dirs = [d for g in a.run_dirs for d in sorted(glob.glob(g))
             if os.path.exists(os.path.join(d, "kv_events.tsv"))]
     if not dirs:

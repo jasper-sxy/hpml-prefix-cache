@@ -11,6 +11,7 @@ compared before anything runs on the GPU.
 | `policies.py` | eviction policies; each one only orders the free blocks (interface at the top of the file) |
 | `simulate.py` | the simulator and its command line |
 | `sweep.py` | many policies x many logs in parallel: hit rate per scenario, share of the LRU-to-Belady gap closed (mean and worst), worst change against LRU |
+| `align.py` | matches each admission in a log to the request the client sent (FCFS order, checked by prompt length): arrival time, document, popularity phase; prints how long requests waited |
 | `plot_sweep.py` | figures from `sweep.py`'s CSV: hit rate per scenario, half-life sensitivity |
 | `test_simulate.py` | replays vLLM's `test_evict` scenario as a hand-written log |
 
@@ -37,6 +38,9 @@ the GPU (Phases 6 and 7).
 | `s3fifo`, `s3fifo2` | S3-FIFO (SOSP'23) adapted to the free-block pool: small FIFO (10% of blocks) that filters one-hit blocks, main FIFO with one extra round per hit, ghost list of hashes evicted from the small queue. A block moves to main after 1 hit (`s3fifo`, same signal as `slru*`) or 2 hits (`s3fifo2`, the paper's rule) |
 | `lfu` | evict the free block whose hash was needed least often over the whole run (counts kept for evicted hashes too) |
 | `df2`, `df10`, `df60` | decayed frequency: like `lfu`, but each count halves every 2 / 10 / 60 s, so old popularity fades |
+| `oracle_pop` | reference for the gap analysis: knows how many admissions in the current popularity phase need each hash (true popularity), not when they come; needs `align.py` (run directories with `requests.jsonl`) |
+| `dfNNq` | decayed frequency (half-life NN s) that also protects free blocks needed by requests already waiting in the queue (vLLM knows their hashes on arrival); needs `align.py` |
+| `dfNNlaH` | oracle lookahead: decayed frequency that protects blocks needed by any admission in the next H seconds (e.g. `df30la1`); measures what H seconds of advance notice would be worth |
 | `belady` | offline reference: evict the free block whose hash is needed furthest in the future (ties: deeper block first). It knows the real run's future admissions, so it is a ceiling for comparison, not a deployable policy; with prefix chains and fixed timing it is a close reference rather than a proven optimum. |
 
 ## Usage

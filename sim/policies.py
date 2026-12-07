@@ -312,6 +312,101 @@ class DecayedFrequency(Policy):
             self._bump(h)
 
 
+class LookaheadDF(DecayedFrequency):
+    """Decayed frequency that also protects blocks needed by requests it can
+    already see coming. Two sources of that "near future":
+
+      queue=True     requests that have arrived but are not admitted yet (vLLM
+                     knows their block hashes from arrival on, so this one is
+                     deployable); arrival times come from sim/align.py.
+      horizon=H      oracle: every admission in the next H seconds (an upper
+                     bound for what a lookahead of H seconds could give).
+
+    A free block whose hash such a request needs is evicted only after every
+    unprotected free block; among themselves, both groups use the decayed
+    frequency order.
+    """
+
+    def __init__(self, half_life, lives, actions, times=None, ctx=None, queue=False, horizon=None):
+        super().__init__(half_life)
+        self.name = f"df{half_life:g}" + ("q" if queue else f"la{horizon:g}")
+        windows = []  # (start time, admission line, life)
+        for seq, kind, li, _ in actions:
+            if kind != "admit":
+                continue
+            if queue:
+                if ctx is None or li not in ctx["arrival"]:
+                    continue
+                start = ctx["arrival"][li]
+            else:
+                start = None  # filled from the admission time once the run's clock is known
+            windows.append((start, seq, li))
+        self.lives, self.queue, self.horizon, self.windows = lives, queue, horizon, windows
+
+    def init(self, blocks):
+        super().init(blocks)
+        self.pending = collections.Counter()  # hash -> requests in sight that need it
+        self.order = None
+        self.ptr = 0
+        self.stats = collections.Counter()
+
+    def _prepare(self):
+        times = self.sim.times
+        rows = []
+        for start, seq, li in self.windows:
+            admit_t = times[seq] if times is not None else float(seq)
+            st = start if self.queue else admit_t - self.horizon
+            if st < admit_t:
+                rows.append((st, li))
+        rows.sort()
+        self.order = rows
+
+    def _advance(self):
+        if self.order is None:
+            self._prepare()
+        t = self.sim.t
+        while self.ptr < len(self.order) and self.order[self.ptr][0] <= t:
+            life = self.lives[self.order[self.ptr][1]]
+            self.ptr += 1
+            for h in life.chain[:min(life.max_hit_blocks, len(life.chain))]:
+                self.pending[h] += 1
+                if self.pending[h] == 1:
+                    for b in self.sim.table.get(h, ()):
+                        if b in self.entry:
+                            self._push(b)
+
+    def _push(self, b):
+        self.counter += 1
+        self.entry[b] = self.counter
+        h = self.sim.hash[b]
+        prot = 1 if self.pending.get(h, 0) > 0 else 0
+        heapq.heappush(self.heap, (prot, self._key(h), -self.sim.pos[b], self.counter, b))
+
+    def pop(self):
+        if self.empty:
+            return self.empty.popleft()
+        self._advance()
+        while True:
+            prot, _, _, c, b = heapq.heappop(self.heap)
+            if self.entry.get(b) == c:
+                del self.entry[b]
+                if prot:
+                    self.stats["victims_protected"] += 1
+                return b
+
+    def append_n(self, blocks):
+        self._advance()
+        super().append_n(blocks)
+
+    def on_admit(self, chain, k, kmax):
+        self._advance()
+        # this request is in now: release what it was holding in sight
+        for h in chain[:kmax]:
+            if self.pending.get(h, 0) > 0:
+                self.pending[h] -= 1
+        super().on_admit(chain, k, kmax)
+
+
 class S3FIFO(Policy):
     """S3-FIFO (Yang et al., SOSP'23), adapted to a free-block pool.
 
@@ -427,9 +522,85 @@ class S3FIFO(Policy):
             self.stats["ghost_hits"] += 1
 
 
+class OraclePopularity(Policy):
+    """Reference for the gap analysis: knows the true popularity, not the timing.
+
+    Score of a hash = how many admissions in the current popularity regime
+    (the whole run for stable traces, each phase for drift traces) need it.
+    Evicts the lowest score first (ties: deeper block, then older). It knows
+    exactly how popular every prefix is in this regime, including that
+    one-off content is never needed again, but not when the next request
+    comes. So:
+      decayed frequency -> oracle_pop   = loss from estimating popularity
+      oracle_pop        -> belady       = loss from not knowing the timing
+    """
+
+    name = "oracle_pop"
+
+    def __init__(self, lives, actions, ctx):
+        regime_at, arrival = ctx["regime_at"], ctx["arrival"]
+        self.regime_at = regime_at
+        counts = collections.Counter()
+        for seq, kind, li, _ in actions:
+            if kind == "admit" and li in arrival:
+                life = lives[li]
+                reg = regime_at(arrival[li])
+                for h in life.chain[:min(life.max_hit_blocks, len(life.chain))]:
+                    counts[(reg, h)] += 1
+        self.counts = counts
+
+    def init(self, blocks):
+        self.empty = collections.deque(blocks)
+        self.heap = []
+        self.entry = {}
+        self.counter = 0
+        self.regime = None
+
+    def __len__(self):
+        return len(self.empty) + len(self.entry)
+
+    def _push(self, b):
+        self.counter += 1
+        self.entry[b] = self.counter
+        score = self.counts.get((self.regime, self.sim.hash[b]), 0)
+        heapq.heappush(self.heap, (score, -self.sim.pos[b], self.counter, b))
+
+    def _check_regime(self):
+        reg = self.regime_at(self.sim.t)
+        if reg != self.regime:  # popularity changed: re-rank every free block
+            self.regime = reg
+            blocks = list(self.entry)
+            self.heap, self.entry = [], {}
+            for b in blocks:
+                self._push(b)
+
+    def remove(self, b):
+        del self.entry[b]
+
+    def pop(self):
+        if self.empty:
+            return self.empty.popleft()
+        self._check_regime()
+        while True:
+            _, _, c, b = heapq.heappop(self.heap)
+            if self.entry.get(b) == c:
+                del self.entry[b]
+                return b
+
+    def append_n(self, blocks):
+        self._check_regime()
+        for b in blocks:
+            self._push(b)
+
+    def prepend_n(self, blocks):
+        for b in reversed(blocks):
+            self.empty.appendleft(b)
+
+
 POLICIES = {
     "lru": LRU,
     "belady": Belady,
+    "oracle_pop": OraclePopularity,
     "slru25": lambda: SLRU(0.25),
     "slru50": lambda: SLRU(0.50),
     "slru75": lambda: SLRU(0.75),
@@ -443,12 +614,21 @@ POLICIES = {
     "df60": lambda: DecayedFrequency(60),
 }
 NEEDS_FUTURE = {"belady"}
+NEEDS_ALIGN = {"oracle_pop"}  # need sim/align.py's match of admissions to sent requests
 
 
-def make(name, lives=None, actions=None, **kw):
+def needs_align(name):
+    return name in NEEDS_ALIGN or re.fullmatch(r"df\d+(?:\.\d+)?q", name) is not None
+
+
+def make(name, lives=None, actions=None, ctx=None, **kw):
     """Build a policy by name; besides POLICIES, accepts slruNN (protected
     share NN%, e.g. slru60), slruNNg (with ghost list) and dfNN (decayed
     frequency with half-life NN seconds, e.g. df30)."""
+    if name in NEEDS_ALIGN:
+        if ctx is None:
+            raise ValueError(f"{name} needs the alignment context (sim/align.py)")
+        return POLICIES[name](lives, actions, ctx, **kw)
     if name in NEEDS_FUTURE:
         return POLICIES[name](lives, actions, **kw)
     if name in POLICIES:
@@ -459,4 +639,12 @@ def make(name, lives=None, actions=None, **kw):
     m = re.fullmatch(r"df(\d+(?:\.\d+)?)", name)
     if m:
         return DecayedFrequency(float(m.group(1)))
+    m = re.fullmatch(r"df(\d+(?:\.\d+)?)q", name)
+    if m:
+        if ctx is None:
+            raise ValueError(f"{name} needs the alignment context (sim/align.py)")
+        return LookaheadDF(float(m.group(1)), lives, actions, ctx=ctx, queue=True)
+    m = re.fullmatch(r"df(\d+(?:\.\d+)?)la(\d+(?:\.\d+)?)", name)
+    if m:
+        return LookaheadDF(float(m.group(1)), lives, actions, horizon=float(m.group(2)))
     raise KeyError(name)

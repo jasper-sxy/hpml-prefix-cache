@@ -158,3 +158,83 @@ def test_s3fifo_moves_a_hit_block_to_main():
     assert s1["hit_tokens"] == 32  # x0 (hit once) moved to main, y0 evicted
     assert s2["hit_tokens"] == 16  # the paper's rule needs two hits: x0 evicted
     assert s1["policy_stats"]["moved_to_main"] == 1
+
+
+def _write_run(tmp_path, chains, send_order=None):
+    """A run directory whose log admits `chains` in order (no hits, freed right
+    away) and whose requests.jsonl says when each was sent."""
+    import json
+    lines = ["# kv_event_log v1\n", "t\tev\treq\tblk\tpos\thash\textra\n"]
+    t = [1.0]
+
+    def e(ev, req, blk=-1, pos=-1, h="-", extra=""):
+        t[0] += 0.01
+        lines.append(f"{t[0]:.3f}\t{ev}\t{req}\t{blk}\t{pos}\t{h}\t{extra}\n")
+
+    rows = []
+    for i, chain in enumerate(chains):
+        req = f"r{i}"
+        n = 16 * len(chain) + 1 + i % 15  # lengths differ within the match window
+        for p in range(len(chain)):
+            e("A", req, 1)
+        e("A", req, 1)  # partial last block
+        for p, h in enumerate(chain):
+            e("C", req, 1, p, h)
+        e("Q", req, extra=f"{n},0,0")
+        rows.append({"req_id": i, "doc_id": chain[0], "phase": "before",
+                     "start_s": t[0] - 1.0 - 0.005, "prompt_tokens": n})
+        for p in reversed(range(len(chain))):
+            e("F", req, 1, p, chain[p], "tail")
+        e("F", req, 1, -1, "-", "head")
+    (tmp_path / "kv_events.tsv").write_text("".join(lines))
+    order = send_order or range(len(rows))
+    (tmp_path / "requests.jsonl").write_text("".join(json.dumps(rows[i]) + "\n" for i in order))
+    return tmp_path
+
+
+def test_align_matches_admissions_to_sent_requests(tmp_path):
+    import align
+    chains = [["x0"], ["y0"], ["z0"], ["w0"]]
+    run = _write_run(tmp_path, chains, send_order=[1, 0, 2, 3])  # file order does not matter
+    lives, actions, _, times = logtrace.load(run / "kv_events.tsv", with_times=True)
+    a = align.align(str(run), lives, actions, times)
+    assert a["stats"]["matched"] == 4 and a["stats"]["unmatched"] == 0
+    assert [a["row"][li]["doc_id"] for li in range(4)] == ["x0", "y0", "z0", "w0"]
+    assert a["stats"]["wait_ms"][50] < 50  # admitted right after arrival
+
+
+def test_oracle_popularity_keeps_the_popular_prefix(tmp_path):
+    import align
+    chains = [["x0"], ["y0"], ["z0"], ["w0"], ["x0"], ["x0"]]
+    run = _write_run(tmp_path, chains)
+    lives, actions, _, times = logtrace.load(run / "kv_events.tsv", with_times=True)
+    ctx = align.align(str(run), lives, actions, times)
+    lru = Simulator(4, policies.make("lru")).run(lives, actions, times)
+    orc = Simulator(4, policies.make("oracle_pop", lives=lives, actions=actions, ctx=ctx)).run(lives, actions, times)
+    assert lru["hit_tokens"] == 16   # LRU evicted x0 before it came back
+    assert orc["hit_tokens"] == 32   # x0 is needed 3 times in this regime: kept
+
+
+def test_align_survives_a_request_missing_from_the_log(tmp_path):
+    import json
+    import align
+    chains = [[f"d{i}"] for i in range(30)]
+    run = _write_run(tmp_path, chains)
+    rows = [json.loads(l) for l in (run / "requests.jsonl").read_text().splitlines()]
+    ghost = dict(rows[5], req_id=99, prompt_tokens=7, start_s=rows[5]["start_s"] + 0.001)
+    rows.insert(6, ghost)  # sent, but never admitted (e.g. it failed)
+    (run / "requests.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    lives, actions, _, times = logtrace.load(run / "kv_events.tsv", with_times=True)
+    a = align.align(str(run), lives, actions, times)
+    assert a["stats"]["matched"] == 30 and a["stats"]["unmatched"] == 0
+    assert a["stats"]["requests_never_admitted"] == 1
+    assert a["stats"]["wait_ms"][99] < 50
+
+
+def test_lookahead_protects_what_the_next_request_needs():
+    # 2 usable blocks: y0 is used twice, x0 once; z0 needs a block; then x0 again.
+    lives, actions = _toy([["y0"], ["y0"], ["x0"], ["z0"], ["x0"]])
+    df = Simulator(3, policies.make("df30")).run(lives, actions)
+    la = Simulator(3, policies.make("df30la100", lives=lives, actions=actions)).run(lives, actions)
+    assert df["hit_tokens"] == 16   # frequency keeps y0 and evicts x0
+    assert la["hit_tokens"] == 32   # it sees x0 coming and evicts y0 instead

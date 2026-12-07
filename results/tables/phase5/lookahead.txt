@@ -1,0 +1,25 @@
+Token hit rate (%)  [scenario columns; budget 800 marked by b800]
+policy             burst_r10         drift_r12  driftevery60_r12  driftoneoff30_r8  oneoff30_a0.6_r8 oneoff30_a1.2_r10       oneoff30_r8   stable_a0.6_r10   stable_a1.2_r18        stable_r12  b800_oneoff30_r4    b800_stable_r6
+lru                     55.5              56.4              56.6              31.5              20.9              44.2              31.6              39.3              73.9              56.4              19.6              38.3
+belady                  72.9              71.3              71.6              46.6              36.6              54.5              46.7              57.6              82.1              71.3              36.2              53.9
+df30                    64.7              63.0              61.9              40.7              29.1              52.0              41.8              46.8              78.7              64.0              30.9              46.7
+df30q                   64.8              63.1              62.0              40.7              29.1              52.0              41.8              46.9              78.8              64.0              31.0              46.8
+df30la0.1               65.1              63.4              62.2              40.9              29.3              52.0              41.9              47.2              78.9              64.2              31.1              47.0
+df30la0.25              65.5              63.9              62.8              41.1              29.6              52.2              42.1              47.8              79.1              64.7              31.3              47.6
+df30la0.5               66.0              64.8              63.6              41.4              30.0              52.3              42.3              48.8              79.5              65.4              31.6              48.3
+df30la1                 67.0              66.2              64.8              42.0              31.0              52.6              42.7              50.7              80.2              66.7              32.1              49.6
+df30la2                 68.1              67.8              67.3              43.0              32.4              53.0              43.8              52.9              80.7              68.0              32.9              51.2
+df30la5                 70.9              69.4              69.7              44.7              34.9              53.6              45.2              54.7              81.2              69.5              34.4              51.7
+oracle_pop              66.2              64.5              65.6              42.8              30.3              52.6              42.9              47.9              79.1              64.7              32.2              47.6
+
+Share of the LRU-to-Belady gap closed, and worst change against LRU
+policy        mean   worst  worst vs LRU  worst scenario
+df30la5       0.88    0.84         +7.3p  stable_a0.6_r10
+df30la2       0.78    0.71         +6.8p  driftevery60_r12
+df30la1       0.69    0.55         +6.3p  driftevery60_r12
+oracle_pop    0.64    0.47         +5.2p  stable_a0.6_r10
+df30la0.5     0.63    0.47         +5.6p  driftevery60_r12
+df30la0.25    0.59    0.41         +5.2p  driftevery60_r12
+df30la0.1     0.57    0.37         +5.0p  driftevery60_r12
+df30q         0.56    0.36         +4.9p  driftevery60_r12
+df30          0.55    0.35         +4.8p  driftevery60_r12

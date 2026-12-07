@@ -25,6 +25,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import align as alignmod  # noqa: E402
 import logtrace  # noqa: E402
 import policies  # noqa: E402
 
@@ -38,6 +39,7 @@ class Simulator:
         self.pos = [-1] * (self.n + 1)      # chain position of the cached hash
         self.now = -1                        # line number of the action being replayed
         self.t = 0.0                         # its time in seconds (line number if no times)
+        self.times = None                    # log time of every line (set by run)
         self.ref = [0] * (self.n + 1)
         self.table = {}                      # hash -> {block: None}, insertion order
         policy.attach(self)
@@ -85,6 +87,7 @@ class Simulator:
 
     # --- replay ------------------------------------------------------------------
     def run(self, lives, actions, times=None):
+        self.times = times
         blocks = [None] * len(lives)    # per life: its blocks in token order
         unhashed = [None] * len(lives)  # per life: extra blocks still without a hash
         k_sim = [0] * len(lives)
@@ -188,6 +191,8 @@ def main():
     a = p.parse_args()
     names = a.policy.split(",")
     for n in names:
+        if policies.needs_align(n):
+            continue
         try:
             policies.make(n, lives=[], actions=[])
         except KeyError:
@@ -203,8 +208,11 @@ def main():
             print(f"\n=== {run}  blocks={blocks}  trace problems {dict(problems)}")
             print(f"  {'policy':10s}{'hit rate':>9s}{'vs real':>9s}{'hit tokens':>12s}{'evictions':>11s}"
                   f"{'free hits':>11s}{'diff lives':>11s}{'overflow':>9s}")
+            ctx = None
+            if any(policies.needs_align(n) for n in names):
+                ctx = alignmod.align(os.path.dirname(os.path.abspath(f)), lives, actions, times)
             for n in names:
-                pol = policies.make(n, lives=lives, actions=actions)
+                pol = policies.make(n, lives=lives, actions=actions, ctx=ctx)
                 s = Simulator(blocks, pol).run(lives, actions, times)
                 s["log"] = run
                 s["trace_problems"] = dict(problems)

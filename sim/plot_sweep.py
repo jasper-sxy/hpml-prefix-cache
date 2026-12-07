@@ -5,6 +5,8 @@
 1. sim_hit_rate_by_scenario.png: token hit rate of LRU, segmented LRU (75%),
    decayed frequency (30 s half-life) per scenario, with Belady's ceiling as
    a black tick above each group.
+3. sim_lookahead.png (when the CSV is a lookahead sweep, policies df30laH):
+   share of the gap closed vs. how far ahead admissions are known.
 2. sim_half_life.png: share of the LRU-to-Belady gap closed by decayed
    frequency as a function of the half-life (mean and worst scenario), with
    segmented LRU and S3-FIFO as reference lines.
@@ -126,6 +128,47 @@ def plot_half_life(gap, out):
     plt.close(fig)
 
 
+def plot_lookahead(gap, hit, out):
+    """Share of the LRU-to-Belady gap closed vs. how far ahead the policy sees."""
+    pts = []
+    for p in gap:
+        m = re.fullmatch(r"df30la(\d+(?:\.\d+)?)", p)
+        if m:
+            pts.append((float(m.group(1)), p))
+    if not pts:
+        return
+    pts.sort()
+    hs = [0.0] + [h for h, _ in pts]
+    names = ["df30"] + [p for _, p in pts]
+    mean = [sum(gap[p].values()) / len(gap[p]) for p in names]
+    worst = [min(gap[p].values()) for p in names]
+    fig, ax = plt.subplots(figsize=(7.5, 4.4))
+    xs = list(range(len(hs)))
+    ax.plot(xs, mean, color="#0072B2", linewidth=2, marker="o", markersize=8, label="mean over scenarios")
+    ax.plot(xs, worst, color="#0072B2", linewidth=2, marker="o", markersize=8, linestyle="--",
+            markerfacecolor="white", label="worst scenario")
+    refs = [("oracle_pop", "#CC79A7", "perfect popularity, no timing (oracle)"),
+            ("df30q", "#009E73", "real waiting queue (seen 10-50 ms ahead)")]
+    for name, color, label in refs:
+        if name in gap:
+            v = sum(gap[name].values()) / len(gap[name])
+            ax.plot([xs[0] - 0.3, xs[-1] + 0.25], [v, v], color=color, linewidth=1.4, linestyle=":")
+            ax.text(xs[-1] + 0.35, v, label, va="center", fontsize=8.5, color=color)
+    ax.set_xlim(-0.4, len(xs) + 2.6)
+    ax.set_xticks(xs)
+    ax.set_xticklabels(["none" if h == 0 else f"{h:g} s" for h in hs])
+    ax.set_xlabel("how far ahead admissions are known (decayed frequency, 30 s half-life)",
+                  color="#333333")
+    ax.set_ylabel("share of LRU-to-Belady gap closed", color="#333333")
+    ax.set_ylim(0, 1.0)
+    style(ax)
+    ax.legend(frameon=False, fontsize=9, loc="upper left")
+    ax.set_title("Value of knowing requests in advance (12 logs)", loc="left", fontsize=11)
+    fig.tight_layout()
+    fig.savefig(os.path.join(out, "sim_lookahead.png"), dpi=160, bbox_inches="tight")
+    plt.close(fig)
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("csv")
@@ -133,6 +176,10 @@ def main():
     a = p.parse_args()
     os.makedirs(a.out, exist_ok=True)
     hit, gap = load(a.csv)
+    if any(p.startswith("df30la") for p in gap):  # a lookahead sweep
+        plot_lookahead(gap, hit, a.out)
+        print("wrote", os.path.join(a.out, "sim_lookahead.png"))
+        return
     plot_scenarios(hit, a.out)
     plot_half_life(gap, a.out)
     print("wrote", os.path.join(a.out, "sim_hit_rate_by_scenario.png"), "and sim_half_life.png")

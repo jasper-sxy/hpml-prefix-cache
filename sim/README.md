@@ -12,8 +12,8 @@ compared before anything runs on the GPU.
 | `simulate.py` | the simulator and its command line |
 | `sweep.py` | many policies x many logs in parallel: hit rate per scenario, share of the LRU-to-Belady gap closed (mean and worst), worst change against LRU |
 | `align.py` | matches each admission in a log to the request the client sent (FCFS order, checked by prompt length): arrival time, document, popularity phase; prints how long requests waited |
-| `plot_sweep.py` | figures from `sweep.py`'s CSV: hit rate per scenario, half-life sensitivity |
-| `test_simulate.py` | replays vLLM's `test_evict` scenario as a hand-written log |
+| `plot_sweep.py` | figures from `sweep.py`'s CSV: hit rate per scenario, half-life sensitivity, and (for a lookahead sweep) value of knowing requests in advance |
+| `test_simulate.py` | unit tests: vLLM's `test_evict` scenario as a hand-written log, one small case per policy, alignment |
 
 ## What is replayed and what is decided
 
@@ -65,3 +65,17 @@ top-level README.
     python sim/sweep.py results/raw/phase4_eventlog_b1600/*_log_* results/raw/phase5_eventlog_more/*_log_* \
         --out results/tables/phase5/sweep
     python sim/plot_sweep.py results/tables/phase5/sweep.csv --out results/figures/phase5
+
+## Result (Phase 5.4)
+
+Better popularity estimates could close at most 9% more of the gap (`oracle_pop`); the remaining
+36% needs knowledge of upcoming requests. The waiting queue gives 10-50 ms of it (`df30q`, +0.1
+points); application hints 0.5 s ahead with 5 candidates give about +0.9 points
+(`df30h0.5k5`). Tables: `results/tables/phase5/gap_decomposition.txt`, `lookahead.txt`,
+`hints.txt`.
+
+    python sim/align.py results/raw/phase4_eventlog_b1600/*_log_* results/raw/phase5_eventlog_more/*_log_*
+    python sim/sweep.py <logs> --policies lru,belady,df30,oracle_pop --out results/tables/phase5/gap_decomposition
+    python sim/sweep.py <logs> --policies lru,belady,df30,df30q,df30la0.1,df30la0.25,df30la0.5,df30la1,df30la2,df30la5,oracle_pop \
+        --out results/tables/phase5/lookahead
+    python sim/plot_sweep.py results/tables/phase5/lookahead.csv --out results/figures/phase5

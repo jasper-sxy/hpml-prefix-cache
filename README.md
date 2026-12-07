@@ -13,7 +13,8 @@ improves goodput over vLLM's native LRU eviction.
 - [x] Phase 4: eviction path read (notes), opt-in block event log in our fork, checked
       against /metrics, overhead below 1%
 - [x] Phase 5: offline simulator (reproduces vLLM's LRU exactly), 14 policies on 12 logs;
-      chosen: decayed frequency, 30 s half-life
+      chosen: decayed frequency, 30 s half-life; gap analysis (popularity vs timing) and
+      application hints (+~1 point, optional)
 - [ ] Phase 6: implement the policy in vLLM, tests, overhead measurement
 - [ ] Phase 7: held-out experiments and cross-model validation
 - [ ] Phase 8: analysis, demo, report
@@ -331,13 +332,53 @@ checks), each replayed at its own budget; dev traces (seed 0) only.
   the gap, a 20-30 s half-life 35-36%. A 5-10 s half-life forgets before content returns.
 - Choice: decayed frequency with a 30 s half-life (best mean, near-best worst case; 30 s is about
   the 90th percentile of the reuse gap measured in Phase 4). It gains 4.8 to 11.3 points of hit
-  rate over LRU. Segmented LRU (75% protected) is kept as the simpler baseline and ablation; both
-  go into vLLM in Phase 6, selected with `KV_EVICT_POLICY`.
+  rate over LRU. This is the classic LRFU policy (Lee et al., 2001), applied to vLLM's prefix
+  cache with a count of every block a request asks for, hit or not. Segmented LRU (75%
+  protected) is kept as the simpler baseline and ablation; both go into vLLM in Phase 6,
+  selected with `KV_EVICT_POLICY`.
 - Limits: the timeline is fixed, so these are hit rates, not goodput (Phases 6 and 7 measure
   that on the GPU). Our traces draw documents from a Zipf distribution with stable popularity,
   which favours frequency; published studies of multi-turn session traces find frequency
   policies weak, so the drift traces are our guardrail and the claim is limited to
   retrieval-style workloads. Parameters were tuned on dev traces only; Phase 7 uses test seeds.
+
+
+#### Phase 5.4: where the remaining gap comes from
+To see whether a better algorithm could close more of the gap, each admission in the logs was
+matched to the request the client sent (FCFS order, checked by prompt length; all 12 logs match,
+[`sim/align.py`](sim/align.py)). This gives arrival times, so the simulator knows which requests
+were waiting at any moment and which popularity phase was active.
+
+![Value of knowing requests in advance](results/figures/phase5/sim_lookahead.png)
+
+| Share of the LRU-to-Belady gap closed (12 logs) | mean | worst |
+|---|---|---|
+| decayed frequency, 30 s (chosen) | 0.55 | 0.35 |
+| + protect blocks needed by requests already waiting | 0.56 | 0.36 |
+| oracle: true popularity of every prefix, no timing | 0.64 | 0.47 |
+| oracle: every admission known 0.5 / 1 / 2 / 5 s ahead | 0.63 / 0.69 / 0.78 / 0.88 | 0.47 / 0.55 / 0.71 / 0.84 |
+| application hints, 0.5 s ahead, 5 candidate documents | 0.61 | 0.45 |
+| same, only half of the requests send hints | 0.58 | 0.40 |
+
+- Estimating popularity better can close at most 9% more of the gap (decayed frequency to the
+  popularity oracle; up to 3.7 points on the drift-every-60-s trace, under 2 elsewhere). Two
+  attempts at adapting faster to popularity changes (two half-lives, a global "forget" when
+  demand shifts) did not beat the single 30 s half-life on synthetic traces: the short window is
+  too noisy, and the shift signal too weak when the same documents only change rank.
+- The other 36% is timing: knowing which requests come next. vLLM already knows the requests in
+  its waiting queue, but at these operating points they are admitted after 10-50 ms (p99 up to
+  0.55 s), which is worth 0.1 points. Knowing admissions 1 s ahead would beat perfect popularity
+  knowledge; 5 s ahead would close 88% of the gap.
+- In a simple retrieval-augmented application the prompt is sent as soon as the documents are
+  known, so there is no lead time. A pipeline with reranking knows a shortlist of candidates a
+  few hundred milliseconds before the final prompt. Simulated as hints 0.5 s ahead naming 5
+  candidates (one of them used), they add 0.2 to 1.7 points over decayed frequency (about 0.9 on
+  average) and never make a scenario worse; with half of the requests sending hints the gain
+  halves.
+- Decision: the main line is decayed frequency (plus the free waiting-queue protection), which
+  needs no help from the application. Application hints are an optional extension for Phase 6
+  if time allows; similar advance-knowledge ideas exist for agent workflows (KVFlow,
+  Continuum), where lead times are longer.
 
 ## Repository layout
 | Path | Content | Phase |

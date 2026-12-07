@@ -1,0 +1,42 @@
+== policy line in server.log
+  stable_r12_lru_rep0_20261207-225636              
+  stable_r12_df30q_rep0_20261207-230634            KV eviction policy: df half_life=30s queue_protect=1
+  stable_r12_lru_log_rep0_20261207-231305          
+  stable_r12_df30q_log_rep0_20261207-232116        KV eviction policy: df half_life=30s queue_protect=1
+
+== event logs against /metrics (v2 log with background flush: both should be ALL PASS)
+  stable_r12_lru_log_rep0_   checks: ALL PASS  {'queries_match_metrics': True, 'hits_match_metrics': True, 'per_request_hits_match': True, 'evictions_match_registrations': True}
+  stable_r12_lru_log_rep0_     log vs /metrics: queries 3704255 vs 3704255.0, hits 2087584 vs 2087584.0
+  stable_r12_lru_log_rep0_     requests 3554, hit mismatches 0, unmatched evictions 0, preempted admissions 3
+  stable_r12_df30q_log_rep   checks: ALL PASS  {'queries_match_metrics': True, 'hits_match_metrics': True, 'per_request_hits_match': True, 'evictions_match_registrations': True}
+  stable_r12_df30q_log_rep     log vs /metrics: queries 3704255 vs 3704255.0, hits 2388848 vs 2388848.0
+  stable_r12_df30q_log_rep     requests 3554, hit mismatches 0, unmatched evictions 0, preempted admissions 8
+
+== replay each log with the policy the run used (must be IDENTICAL)
+  stable_r12_lru_log_rep0_20261207-231305: policy lru -> sim lru, hit rate sim 0.5636 real 0.5636, lives 3557, differ 0, trace problems {}  ->  IDENTICAL
+  stable_r12_df30q_log_rep0_20261207-232116: policy df -> sim df30q, hit rate sim 0.6449 real 0.6449, lives 3562, differ 0, trace problems {}  ->  IDENTICAL
+
+== simulator prediction vs reality (stable trace, 1600 blocks, 12 req/s)
+  simulator on the LRU log:  lru 0.5636  df30 0.6385  df30q 0.639  belady 0.712
+  real runs (log off):       lru 0.5636  df30q 0.6454
+
+== LRU vs df30q, log off, back to back (one run each)
+
+=== stable_r12
+                         lru     df30q   change
+  goodput req/s       11.582    11.629    +0.4%
+  SLO attainment      0.9797    0.9837    +0.4%
+  TTFT p50 ms         108.04     100.2    -7.3%
+  TTFT p99 ms          375.6    364.02    -3.1%
+  TPOT p50 ms           18.2     16.29   -10.5%
+  TPOT p99 ms          30.72     29.17    -5.0%
+  token hit rate      0.5636    0.6454   +14.5%
+
+== how much the v1-log gap (releases without F lines) changed Phase 5 numbers
+  policy    v2 (exact)     as v1     diff
+  lru           0.5636    0.5636   +0.00pt
+  slru75        0.6045    0.6045   +0.00pt
+  s3fifo        0.5929    0.5929   +0.00pt
+  df30          0.6385    0.6385   +0.00pt
+  belady        0.7120    0.7120   +0.00pt
+  releases the v1 parse misses: 0

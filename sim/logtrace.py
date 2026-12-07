@@ -14,6 +14,14 @@ re-decided by the simulator (depends on the policy):
 A request that was preempted has several "lives" (admitted -> blocks freed);
 each life is replayed as its own admission, as vLLM does.
 
+Logs from Phase 6 on (v2) also have W (request arrived, waiting), D
+(admission decided) and X (request released its blocks) lines. With X a life
+ends at its X line; without it, at its run of F lines, which misses a release
+that freed no block because all of them were still shared. Then a life is admitted at its D line, every
+request's arrival becomes an "arrive" action (for queue protection), and a
+prompt block is registered at the time of its C line. These are exactly the
+times vLLM's eviction policy used, so a replay can match it block by block.
+
 Actions are ordered by their line number in the log, so the simulator sees
 events in exactly the order vLLM produced them.
 """
@@ -37,30 +45,52 @@ class Life:
         return (self.n_tokens - 1) // self.block_size
 
     block_size: int = 16
+    reg_seq: dict = dataclasses.field(default_factory=dict)  # prompt pos -> its C line
 
 
 def load(path, block_size=16, with_times=False):
     """Return (lives, actions, problems), plus times[seq] (seconds) if with_times.
 
     actions: list of (seq, kind, life_index, arg) sorted by seq, kind in
-      "admit", "prompt" (arg = position), "extra", "output" (arg = (hash, position)), "free".
+      "arrive", "admit", "prompt" (arg = position), "extra", "output" (arg = (hash, position)),
+      "free".
     """
     rows_by_req = collections.defaultdict(list)
+    arrivals = {}
+    has_x = False
     times = []
     with open(path) as f:
         rows = csv.reader((line for line in f if not line.startswith("#")), delimiter="\t")
         next(rows)
         for seq, (t, ev, req, blk, pos, h, extra) in enumerate(rows):
             times.append(float(t))
-            if ev in "QHACF" and req != "-":
+            if req == "-":
+                continue
+            if ev == "W":
+                arrivals.setdefault(req, seq)
+            elif ev in ("Q", "H", "A", "C", "F", "D", "X"):
+                has_x = has_x or ev == "X"
                 rows_by_req[req].append((seq, ev, int(pos), h, extra))
 
     lives, actions = [], []
+    first_life = {}
     problems = collections.Counter()
     for req, evs in rows_by_req.items():
-        # split into lives: a life ends with its run of F events
+        # split into lives: a life ends at its X line (v2 logs) or else with
+        # its run of F events
         groups, cur = [], []
         for i, e in enumerate(evs):
+            if has_x:
+                if e[1] == "F":
+                    continue
+                cur.append(e)
+                if e[1] == "X":
+                    if any(x[1] in "QD" for x in cur):
+                        groups.append(cur)
+                    else:
+                        problems["released_before_admission"] += 1
+                    cur = []
+                continue
             cur.append(e)
             if e[1] == "F" and (i + 1 == len(evs) or evs[i + 1][1] != "F"):
                 groups.append(cur)
@@ -97,8 +127,11 @@ def load(path, block_size=16, with_times=False):
             if n_h * block_size != hit:
                 problems["hit_count_mismatch"] += 1
             li = len(lives)
-            lives.append(Life(req, n, pre, hit, chain, n_h, block_size))
-            actions.append((g[0][0], "admit", li, None))
+            lives.append(Life(req, n, pre, hit, chain, n_h, block_size,
+                              {pos: seq for seq, pos in prompt_c}))
+            first_life.setdefault(req, li)
+            d = [e[0] for e in g if e[1] == "D"]
+            actions.append((d[0] if d else g[0][0], "admit", li, None))
             # The first len(prompt_c) allocations hold the full prompt blocks that
             # missed (allocated in position order, before the partial last block);
             # the rest are extra blocks. Replay each at its allocation line.
@@ -114,11 +147,14 @@ def load(path, block_size=16, with_times=False):
                 actions.append((seq, "extra", li, None))
             for seq, h, pos in outputs:
                 actions.append((seq, "output", li, (h, pos)))
-            first_f = next((e[0] for e in g if e[1] == "F"), None)
+            first_f = next((e[0] for e in g if e[1] in "FX"), None)
             if first_f is not None:
                 actions.append((first_f, "free", li, None))
+    for req, seq in arrivals.items():
+        if req in first_life:
+            actions.append((seq, "arrive", first_life[req], None))
     # same seq: an admission's own allocations come after it, frees after both
-    order = {"admit": 0, "prompt": 1, "extra": 2, "output": 3, "free": 4}
+    order = {"arrive": 0, "admit": 0, "prompt": 1, "extra": 2, "output": 3, "free": 4}
     actions.sort(key=lambda a: (a[0], order[a[1]]))
     if with_times:
         return lives, actions, problems, times

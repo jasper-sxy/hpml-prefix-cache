@@ -25,6 +25,11 @@ def sim_name(config):
     env = {k: str(v) for k, v in (config.get("env") or {}).items()}
     if pol in ("lru", "lru_iface"):
         return "lru"
+    if pol == "slru":
+        return f"slru{round(float(env.get('KV_EVICT_SLRU_FRAC', '0.75') or 0.75) * 100)}"
+    if pol == "s3fifo":
+        t = int(env.get("KV_EVICT_S3FIFO_THRESHOLD", "1") or 1)
+        return "s3fifo" if t == 1 else f"s3fifo{t}"
     if pol == "df":
         hl = float(env.get("KV_EVICT_HALF_LIFE", "30") or 30)
         q = env.get("KV_EVICT_QUEUE_PROTECT", "1").strip().lower() not in ("0", "false", "no", "off")

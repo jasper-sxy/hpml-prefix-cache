@@ -79,3 +79,29 @@ points); application hints 0.5 s ahead with 5 candidates give about +0.9 points
     python sim/sweep.py <logs> --policies lru,belady,df30,df30q,df30la0.1,df30la0.25,df30la0.5,df30la1,df30la2,df30la5,oracle_pop \
         --out results/tables/phase5/lookahead
     python sim/plot_sweep.py results/tables/phase5/lookahead.csv --out results/figures/phase5
+
+## Phase 6: the same policies inside vLLM
+
+Each vLLM policy in our fork (`vllm/v1/core/evict_policy.py`: `df`, `slru`, `s3fifo`) is a
+port of the policy here with the same name, and must make the same choice at every step:
+
+| vLLM (`KV_EVICT_POLICY` + env) | simulator |
+|---|---|
+| `lru`, `lru_iface` | `lru` |
+| `df`, half-life H, queue protection on / off | `dfHq` / `dfH` (`lfuq` / `lfu` for H = inf) |
+| `slru`, `KV_EVICT_SLRU_FRAC` = F | `slru{100F}` |
+| `s3fifo`, `KV_EVICT_S3FIFO_THRESHOLD` = T | `s3fifo` (T = 1), `s3fifoT` |
+
+Two tools check this:
+
+- `parity.py RUN_DIR...` replays a GPU run's event log with the policy the run used and prints
+  IDENTICAL when every admission gets the same hits;
+- `vllm_parity.py` drives vLLM's own KV cache manager with a random workload (arrivals, a
+  waiting queue, decode, frees, a fake clock) and does the same on CPU, in seconds.
+
+Exact replay needs log v2 (Phase 6): arrivals (`W`), admissions (`D`, the time decayed
+frequency uses), releases (`X`), and the order in which vLLM works: it hands out all blocks of an
+admission first and gives the full ones their hash afterwards (`preg` actions here). That order
+matters for policies with a ghost list: registering each block right after its allocation, as
+the v1 replay did, changes S3-FIFO's choice in 2 to 54 of about 3,200 admissions per random run.
+

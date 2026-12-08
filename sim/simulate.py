@@ -90,6 +90,7 @@ class Simulator:
         self.times = times
         blocks = [None] * len(lives)    # per life: its blocks in token order
         unhashed = [None] * len(lives)  # per life: extra blocks still without a hash
+        pending = [None] * len(lives)   # per life (v2 logs): prompt pos -> block awaiting its hash
         k_sim = [0] * len(lives)
         st = self.stats
         for seq, kind, li, arg in actions:
@@ -113,7 +114,7 @@ class Simulator:
                     self._register(b, life.chain[pos], pos)
                     mine.append(b)
                     st["extra_prompt_blocks"] += 1
-                blocks[li], unhashed[li], k_sim[li] = mine, [], k
+                blocks[li], unhashed[li], pending[li], k_sim[li] = mine, [], {}, k
                 self.cur_life = li
                 self.policy.on_admit(life.chain, k, kmax)
                 if not life.preempted:
@@ -127,11 +128,18 @@ class Simulator:
                 if arg < k_sim[li]:
                     continue  # hit here, so no allocation
                 b = self._alloc()
+                blocks[li].append(b)
+                if life.v2:
+                    pending[li][arg] = b  # gets its hash at the "preg" action
+                    continue
                 cs = life.reg_seq.get(arg)
                 if times is not None and cs is not None:
                     self.t = times[cs]  # vLLM registers it at its C line
                 self._register(b, life.chain[arg], arg)
-                blocks[li].append(b)
+            elif kind == "preg":
+                b = pending[li].pop(arg, None)
+                if b is not None:  # None: it was a hit here
+                    self._register(b, life.chain[arg], arg)
             elif kind == "extra":
                 b = self._alloc()
                 blocks[li].append(b)
@@ -151,7 +159,7 @@ class Simulator:
                         (last if self.hash[b] is not None else first).append(b)
                 self.policy.prepend_n(first)
                 self.policy.append_n(last)
-                blocks[li] = unhashed[li] = None
+                blocks[li] = unhashed[li] = pending[li] = None
         return self.summary()
 
     def summary(self):

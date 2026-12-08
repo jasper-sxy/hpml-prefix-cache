@@ -304,7 +304,7 @@ def test_v2_log_release_without_free_lines(tmp_path):
     assert not problems
     kinds = [(a[1], lives[a[2]].req) for a in actions]
     assert kinds == [("arrive", "r1"), ("admit", "r1"), ("prompt", "r1"), ("extra", "r1"),
-                     ("arrive", "r2"), ("admit", "r2"), ("extra", "r2"),
+                     ("preg", "r1"), ("arrive", "r2"), ("admit", "r2"), ("extra", "r2"),
                      ("free", "r2"), ("free", "r1")]
     assert lives[0].reg_seq == {0: 4}  # registered at its C line
     sim = Simulator(4, policies.LRU())

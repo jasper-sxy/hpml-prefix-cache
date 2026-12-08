@@ -1,0 +1,14 @@
+# Phase 6.3: the two baselines in vLLM: segmented LRU (75% protected, our midterm design) and
+# S3-FIFO (SOSP'23). Same setting as Phase 6.2 (stable dev trace, 1600 blocks, 12 req/s), with
+# the event log on: each run, replayed in the simulator with its own policy, must match it block
+# by block. Compared with the Phase 6.2 log runs of LRU and our method (log overhead < 1%).
+name: phase6_baselines
+defaults:
+  model: Qwen/Qwen2.5-3B-Instruct
+  num_gpu_blocks: 1600
+  prefix_caching: true
+  event_log: true
+  trace: workload/traces/Qwen__Qwen2.5-3B-Instruct/L1024_a0.9_r12.0_T300_s0.jsonl
+runs:
+  - {label: stable_r12_slru75_log, policy: slru, env: {KV_EVICT_SLRU_FRAC: 0.75}}
+  - {label: stable_r12_s3fifo_log, policy: s3fifo, env: {KV_EVICT_S3FIFO_THRESHOLD: 1}}

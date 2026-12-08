@@ -46,14 +46,15 @@ class Life:
 
     block_size: int = 16
     reg_seq: dict = dataclasses.field(default_factory=dict)  # prompt pos -> its C line
+    v2: bool = False       # log v2: prompt blocks get their hash at the C line ("preg")
 
 
 def load(path, block_size=16, with_times=False):
     """Return (lives, actions, problems), plus times[seq] (seconds) if with_times.
 
     actions: list of (seq, kind, life_index, arg) sorted by seq, kind in
-      "arrive", "admit", "prompt" (arg = position), "extra", "output" (arg = (hash, position)),
-      "free".
+      "arrive", "admit", "prompt" (arg = position), "extra", "preg" (v2 logs: a prompt
+      block gets its hash, arg = position), "output" (arg = (hash, position)), "free".
     """
     rows_by_req = collections.defaultdict(list)
     arrivals = {}
@@ -128,7 +129,7 @@ def load(path, block_size=16, with_times=False):
                 problems["hit_count_mismatch"] += 1
             li = len(lives)
             lives.append(Life(req, n, pre, hit, chain, n_h, block_size,
-                              {pos: seq for seq, pos in prompt_c}))
+                              {pos: seq for seq, pos in prompt_c}, has_x))
             first_life.setdefault(req, li)
             d = [e[0] for e in g if e[1] == "D"]
             actions.append((d[0] if d else g[0][0], "admit", li, None))
@@ -143,6 +144,11 @@ def load(path, block_size=16, with_times=False):
                 continue
             for seq, (_, pos) in zip(a_seqs[:m], sorted(prompt_c, key=lambda x: x[1])):
                 actions.append((seq, "prompt", li, pos))
+            if has_x:
+                # vLLM hands out all of an admission's blocks first, then registers
+                # the full ones (C lines); policies with a ghost list see that order
+                for seq, pos in prompt_c:
+                    actions.append((seq, "preg", li, pos))
             for seq in a_seqs[m:]:
                 actions.append((seq, "extra", li, None))
             for seq, h, pos in outputs:
@@ -154,7 +160,7 @@ def load(path, block_size=16, with_times=False):
         if req in first_life:
             actions.append((seq, "arrive", first_life[req], None))
     # same seq: an admission's own allocations come after it, frees after both
-    order = {"arrive": 0, "admit": 0, "prompt": 1, "extra": 2, "output": 3, "free": 4}
+    order = {"arrive": 0, "admit": 0, "prompt": 1, "extra": 2, "preg": 3, "output": 3, "free": 4}
     actions.sort(key=lambda a: (a[0], order[a[1]]))
     if with_times:
         return lives, actions, problems, times

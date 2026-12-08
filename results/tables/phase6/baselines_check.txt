@@ -1,0 +1,24 @@
+== policy line in server.log
+  stable_r12_slru75_log_rep0_20261209-012352     KV eviction policy: slru protected_frac=0.75 cap=1199 blocks
+  stable_r12_s3fifo_log_rep0_20261209-013031     KV eviction policy: s3fifo threshold=1 small_cap=159 ghost_cap=1599
+
+== event logs against /metrics (should be ALL PASS)
+  stable_r12_slru75_log_   checks: ALL PASS  {'queries_match_metrics': True, 'hits_match_metrics': True, 'per_request_hits_match': True, 'evictions_match_registrations': True}
+  stable_r12_slru75_log_     log vs /metrics: queries 3704255 vs 3704255.0, hits 2261552 vs 2261552.0
+  stable_r12_s3fifo_log_   checks: ALL PASS  {'queries_match_metrics': True, 'hits_match_metrics': True, 'per_request_hits_match': True, 'evictions_match_registrations': True}
+  stable_r12_s3fifo_log_     log vs /metrics: queries 3704255 vs 3704255.0, hits 2203232 vs 2203232.0
+
+== replay each log with the policy the run used (all four must be IDENTICAL;
+   the two Phase 6.2 logs again, with this step's simulator)
+  stable_r12_lru_log_rep0_20261207-231305: policy lru -> sim lru, hit rate sim 0.5636 real 0.5636, lives 3557, differ 0, trace problems {}  ->  IDENTICAL
+  stable_r12_df30q_log_rep0_20261207-232116: policy df -> sim df30q, hit rate sim 0.6449 real 0.6449, lives 3562, differ 0, trace problems {}  ->  IDENTICAL
+  stable_r12_slru75_log_rep0_20261209-012352: policy slru -> sim slru75, hit rate sim 0.6105 real 0.6105, lives 3561, differ 0, trace problems {}  ->  IDENTICAL
+  stable_r12_s3fifo_log_rep0_20261209-013031: policy s3fifo -> sim s3fifo, hit rate sim 0.5948 real 0.5948, lives 3559, differ 0, trace problems {}  ->  IDENTICAL
+
+== the four policies on the GPU (stable trace, 1600 blocks, 12 req/s, event log on, one run each)
+                 hit rate sim pred.  goodput     SLO  TTFT p50  TTFT p99  TPOT p50
+  LRU              0.5636    0.5636   11.576  0.9792     109.7     375.3     18.23
+  SLRU 75%         0.6105    0.6045   11.556  0.9775     105.8     389.2     17.14
+  S3-FIFO          0.5948    0.5928   11.572  0.9789     107.3     419.7     17.43
+  ours (df30q)     0.6449    0.6390   11.612  0.9823     100.9     372.4     16.42
+  (simulator on the LRU log: Belady upper bound 0.712)

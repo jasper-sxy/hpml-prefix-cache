@@ -6,7 +6,8 @@ event log is on, with a fake clock that advances by random steps (so decay
 matters). Then the log is replayed in the simulator with the same policy;
 hits must be identical for every admission.
 
-    PYTHONPATH=<fork> python parity.py <sim dir> <policy> <half_life> <queue 0|1> <sim name> [seed]
+    PYTHONPATH=<fork> python vllm_parity.py <sim dir> <policy> <half_life> <queue 0|1> <sim name>
+        [seed] [KEY=VALUE ...]      (extra environment, e.g. KV_EVICT_SLRU_FRAC=0.75)
 """
 import os
 import random
@@ -15,11 +16,14 @@ import tempfile
 import types
 
 sim_dir, policy, half_life, queue, sim_name = sys.argv[1:6]
-seed = int(sys.argv[6]) if len(sys.argv) > 6 else 0
+env_extra = [a for a in sys.argv[6:] if "=" in a]
+rest = [a for a in sys.argv[6:] if "=" not in a]
+seed = int(rest[0]) if rest else 0
 tmp = tempfile.mkdtemp()
 log_path = os.path.join(tmp, "kv_events.tsv")
 os.environ.update(KV_EVICT_POLICY=policy, KV_EVICT_HALF_LIFE=half_life,
                   KV_EVICT_QUEUE_PROTECT=queue, KV_EVENT_LOG=log_path)
+os.environ.update(a.split("=", 1) for a in env_extra)
 
 import time as real_time  # noqa: E402
 
@@ -91,7 +95,7 @@ s = Simulator(NB, p).run(lives, actions, times)
 same = s["hit_tokens"] == s["log_hit_tokens"] and s["lives_hit_differs"] == 0
 extra = f" protected victims vllm={pol.victims_protected} sim={s['policy_stats'].get('victims_protected')}" \
     if hasattr(pol, "victims_protected") else ""
-print(f"{policy} hl={half_life} q={queue} vs sim {sim_name}: lives {s['lives']}, hit rate "
+print(f"{policy} hl={half_life} q={queue}{''.join(' ' + a for a in env_extra)} vs sim {sim_name}: lives {s['lives']}, hit rate "
       f"{s['token_hit_rate']} vs real {s['log_token_hit_rate']}, evictions {s['evictions']}, "
       f"differ {s['lives_hit_differs']}, problems {dict(problems)}{extra} -> "
       f"{'IDENTICAL' if same else 'DIFFERENT'}")

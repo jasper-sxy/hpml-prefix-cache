@@ -108,7 +108,8 @@ the free blocks of the GPU pool:
 | unset or `lru` | the original `FreeKVCacheBlockQueue`, untouched; no hook is called |
 | `lru_iface` | LRU rewritten on the interface (must match `lru` exactly; used for tests and to measure the interface's own cost) |
 | `df` | decayed frequency (LRFU) with queue protection, our method; `KV_EVICT_HALF_LIFE` (default 30 s, `inf` = LFU) and `KV_EVICT_QUEUE_PROTECT` (default 1) |
-| later steps | segmented LRU, S3-FIFO |
+| `slru` | segmented LRU, our midterm design; `KV_EVICT_SLRU_FRAC` (protected share of the usable blocks, default 0.75) |
+| `s3fifo` | S3-FIFO (SOSP'23) adapted to the free-block pool; `KV_EVICT_S3FIFO_THRESHOLD` (hits to move to main, default 1) |
 
 A policy object takes the queue's place in `BlockPool` and offers the same
 methods (`popleft_n`, `remove`, `append_n`, `prepend_n`, `num_free_blocks`,

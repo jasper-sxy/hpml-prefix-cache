@@ -1,0 +1,8 @@
+lru hl=30 q=1 vs sim lru: lives 3176, hit rate 0.5582 vs real 0.5582, evictions 5906, differ 0, problems {} -> IDENTICAL
+df hl=30 q=1 vs sim df30q: lives 3176, hit rate 0.5636 vs real 0.5636, evictions 5821, differ 0, problems {} protected victims vllm=2 sim=2 -> IDENTICAL
+slru hl=30 q=1 vs sim slru75: lives 3176, hit rate 0.6403 vs real 0.6403, evictions 4614, differ 0, problems {} -> IDENTICAL
+slru hl=30 q=1 KV_EVICT_SLRU_FRAC=0.5 vs sim slru50: lives 3176, hit rate 0.6168 vs real 0.6168, evictions 4984, differ 0, problems {} -> IDENTICAL
+s3fifo hl=30 q=1 vs sim s3fifo: lives 3176, hit rate 0.6266 vs real 0.6266, evictions 4830, differ 0, problems {} -> IDENTICAL
+s3fifo hl=30 q=1 vs sim s3fifo: lives 3265, hit rate 0.6264 vs real 0.6264, evictions 3431, differ 0, problems {} -> IDENTICAL
+s3fifo hl=30 q=1 vs sim s3fifo: lives 3275, hit rate 0.5839 vs real 0.5839, evictions 5080, differ 0, problems {} -> IDENTICAL
+s3fifo hl=30 q=1 KV_EVICT_S3FIFO_THRESHOLD=2 vs sim s3fifo2: lives 3176, hit rate 0.6234 vs real 0.6234, evictions 4881, differ 0, problems {} -> IDENTICAL

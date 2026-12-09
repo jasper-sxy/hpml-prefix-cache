@@ -1,0 +1,8 @@
+3554 requests, 1600 blocks, max 64 running; times in microseconds (best of 3)
+  policy        hit  us/step     p99  vs lru  lookup mean   admit mean  decode mean    free mean  arrive mean
+  lru        0.5634    116.8   439.2    +0.0         41.2         87.5          6.5         17.3          0.6
+  lru_iface  0.5634    125.8   477.2    +9.1         41.2         97.9          6.9         20.2          0.7
+  df         0.6478    183.7  1123.9   +66.9         47.5        299.9          7.3         81.3         85.7
+  slru       0.6100    125.1   496.9    +8.3         44.7        111.1          7.1         27.0          0.7
+  s3fifo     0.5981    132.8   572.6   +16.1         44.4        134.4          7.2         26.5          0.7
+  us/step = time the scheduler spends in the KV cache manager per engine step (an engine step on the GPU takes about 15-30 ms at 12 req/s)

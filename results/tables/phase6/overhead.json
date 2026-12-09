@@ -1,0 +1,177 @@
+[
+ {
+  "policy": "lru",
+  "describe": null,
+  "requests": 3554,
+  "steps": 16913,
+  "sim_seconds": 300.6,
+  "token_hit_rate": 0.5634,
+  "kv_us_per_step_mean": 116.78,
+  "kv_us_per_step_p99": 439.23,
+  "lookup": {
+   "n": 3678,
+   "mean_us": 41.17,
+   "p99_us": 73.36
+  },
+  "admit": {
+   "n": 3554,
+   "mean_us": 87.55,
+   "p99_us": 161.75
+  },
+  "decode": {
+   "n": 223902,
+   "mean_us": 6.47,
+   "p99_us": 12.13
+  },
+  "free": {
+   "n": 3554,
+   "mean_us": 17.28,
+   "p99_us": 22.52
+  },
+  "arrive": {
+   "n": 3554,
+   "mean_us": 0.59,
+   "p99_us": 1.01
+  }
+ },
+ {
+  "policy": "lru_iface",
+  "describe": "lru_iface",
+  "requests": 3554,
+  "steps": 16913,
+  "sim_seconds": 300.6,
+  "token_hit_rate": 0.5634,
+  "kv_us_per_step_mean": 125.85,
+  "kv_us_per_step_p99": 477.21,
+  "lookup": {
+   "n": 3678,
+   "mean_us": 41.24,
+   "p99_us": 73.73
+  },
+  "admit": {
+   "n": 3554,
+   "mean_us": 97.89,
+   "p99_us": 181.53
+  },
+  "decode": {
+   "n": 223902,
+   "mean_us": 6.94,
+   "p99_us": 12.94
+  },
+  "free": {
+   "n": 3554,
+   "mean_us": 20.24,
+   "p99_us": 49.81
+  },
+  "arrive": {
+   "n": 3554,
+   "mean_us": 0.69,
+   "p99_us": 1.17
+  }
+ },
+ {
+  "policy": "df",
+  "describe": "df half_life=30s queue_protect=1",
+  "requests": 3554,
+  "steps": 18907,
+  "sim_seconds": 300.6,
+  "token_hit_rate": 0.6478,
+  "kv_us_per_step_mean": 183.7,
+  "kv_us_per_step_p99": 1123.88,
+  "lookup": {
+   "n": 3642,
+   "mean_us": 47.53,
+   "p99_us": 78.82
+  },
+  "admit": {
+   "n": 3554,
+   "mean_us": 299.89,
+   "p99_us": 656.63
+  },
+  "decode": {
+   "n": 223902,
+   "mean_us": 7.33,
+   "p99_us": 15.04
+  },
+  "free": {
+   "n": 3554,
+   "mean_us": 81.32,
+   "p99_us": 130.05
+  },
+  "arrive": {
+   "n": 3554,
+   "mean_us": 85.73,
+   "p99_us": 154.28
+  }
+ },
+ {
+  "policy": "slru",
+  "describe": "slru protected_frac=0.75 cap=1199 blocks",
+  "requests": 3554,
+  "steps": 18019,
+  "sim_seconds": 300.6,
+  "token_hit_rate": 0.61,
+  "kv_us_per_step_mean": 125.11,
+  "kv_us_per_step_p99": 496.93,
+  "lookup": {
+   "n": 3654,
+   "mean_us": 44.69,
+   "p99_us": 73.9
+  },
+  "admit": {
+   "n": 3554,
+   "mean_us": 111.11,
+   "p99_us": 213.85
+  },
+  "decode": {
+   "n": 223902,
+   "mean_us": 7.14,
+   "p99_us": 13.47
+  },
+  "free": {
+   "n": 3554,
+   "mean_us": 26.98,
+   "p99_us": 53.84
+  },
+  "arrive": {
+   "n": 3554,
+   "mean_us": 0.69,
+   "p99_us": 1.15
+  }
+ },
+ {
+  "policy": "s3fifo",
+  "describe": "s3fifo threshold=1 small_cap=159 ghost_cap=1599",
+  "requests": 3554,
+  "steps": 17730,
+  "sim_seconds": 300.6,
+  "token_hit_rate": 0.5981,
+  "kv_us_per_step_mean": 132.84,
+  "kv_us_per_step_p99": 572.61,
+  "lookup": {
+   "n": 3662,
+   "mean_us": 44.35,
+   "p99_us": 75.22
+  },
+  "admit": {
+   "n": 3554,
+   "mean_us": 134.42,
+   "p99_us": 324.27
+  },
+  "decode": {
+   "n": 223902,
+   "mean_us": 7.23,
+   "p99_us": 14.14
+  },
+  "free": {
+   "n": 3554,
+   "mean_us": 26.47,
+   "p99_us": 51.83
+  },
+  "arrive": {
+   "n": 3554,
+   "mean_us": 0.7,
+   "p99_us": 1.17
+  }
+ }
+]

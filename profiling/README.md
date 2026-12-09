@@ -85,3 +85,15 @@ utilization numbers are upper estimates.
 - One run per configuration and one 12 s nsys window; numbers are for this GPU and this model.
 - The step-cost fit mixes prefill and decode in the same steps (chunked prefill); it describes
   the average cost, not individual kernels.
+
+## Phase 6.5: CPU cost of the eviction policies
+`policy_overhead.py` replays a trace through our fork's `KVCacheManager` (no GPU, no model)
+once per policy and times every call the scheduler makes into it: prefix lookup, admission,
+one decode token, free, and the arrival hook. Engine steps follow the step-cost model above, so
+the clock that decayed frequency sees and the batch sizes are realistic; every policy gets the
+same request sequence. The number that matters is the time per engine step spent in the KV cache
+manager, against the roughly 9 ms of CPU slack per decode step:
+
+    cd third_party/vllm
+    PYTHONPATH=$PWD python ../../profiling/policy_overhead.py \
+        ../../workload/traces/Qwen__Qwen2.5-3B-Instruct/L1024_a0.9_r12.0_T300_s0.jsonl

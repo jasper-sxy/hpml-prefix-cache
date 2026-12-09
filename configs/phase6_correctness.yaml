@@ -1,0 +1,17 @@
+# Phase 6.4: answer quality with the new policies (50 SQuAD questions, eval/qa_squad_n50.json).
+# Same traces as Phase 3.5 (configs/phase3_qa.yaml): one question at a time (questions 2-5 of
+# each article hit), and each question 4 times inside the 12 req/s stable trace; 1600 blocks.
+# LRU is run again so that all four policies come from the same day. Output agreement with the
+# caching-off reference needs no new runs: the Phase 6.2 / 6.3 runs used the same 12 req/s trace.
+# Score with eval/score_qa.py; compare outputs with eval/compare_outputs.py.
+name: phase6_correctness
+defaults:
+  model: Qwen/Qwen2.5-3B-Instruct
+  num_gpu_blocks: 1600
+  prefix_caching: true
+runs:
+  - {label: qa_df30q_seq, policy: df, env: {KV_EVICT_HALF_LIFE: 30, KV_EVICT_QUEUE_PROTECT: 1}, trace: workload/traces/Qwen__Qwen2.5-3B-Instruct/qa_squad_n50_seq_sp1.5.jsonl}
+  - {label: qa_lru_mix_r12, policy: lru, trace: workload/traces/Qwen__Qwen2.5-3B-Instruct/qa_squad_n50_mix_L1024_a0.9_r12.0_T300_s0.jsonl}
+  - {label: qa_df30q_mix_r12, policy: df, env: {KV_EVICT_HALF_LIFE: 30, KV_EVICT_QUEUE_PROTECT: 1}, trace: workload/traces/Qwen__Qwen2.5-3B-Instruct/qa_squad_n50_mix_L1024_a0.9_r12.0_T300_s0.jsonl}
+  - {label: qa_slru75_mix_r12, policy: slru, env: {KV_EVICT_SLRU_FRAC: 0.75}, trace: workload/traces/Qwen__Qwen2.5-3B-Instruct/qa_squad_n50_mix_L1024_a0.9_r12.0_T300_s0.jsonl}
+  - {label: qa_s3fifo_mix_r12, policy: s3fifo, env: {KV_EVICT_S3FIFO_THRESHOLD: 1}, trace: workload/traces/Qwen__Qwen2.5-3B-Instruct/qa_squad_n50_mix_L1024_a0.9_r12.0_T300_s0.jsonl}

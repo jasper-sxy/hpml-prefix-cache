@@ -1,0 +1,24 @@
+== outputs identical to the caching-off reference (stable trace, 12 req/s, 1600 blocks)
+   Phase 3.5 LRU first, then the Phase 6.2 / 6.3 runs
+run                                compared   same% hit same% miss same% 1st diff p50 diff<8 tok  prompts w/ >1 output
+lru_load_r12_rep0_20261121-103644      3554    61.3      62.2       60.0           32       7.8%               221/390
+stable_r12_df30q_log_rep0_2026120      3554    58.3      56.9       61.1           27       7.4%               224/390
+stable_r12_df30q_rep0_20261207-23      3554    58.9      57.2       62.1           27       7.5%               216/390
+stable_r12_lru_log_rep0_20261207-      3554    60.9      61.3       60.4           31       7.8%               231/390
+stable_r12_lru_rep0_20261207-2256      3554    60.3      60.5       60.1           30       7.8%               232/390
+stable_r12_s3fifo_log_rep0_202612      3554    62.1      62.0       62.2           29       8.1%               230/390
+stable_r12_slru75_log_rep0_202612      3554    61.5      62.6       59.5           29       8.4%               229/390
+same% = identical 64-token output; 1st diff = position of the first differing token among mismatches; last column = prompts that produced different outputs within the run
+
+== SQuAD accuracy (50 questions): Phase 3.5 runs, then Phase 6.4
+run                                  QA requests  accuracy     hit acc (n)    miss acc (n)
+qa_lru_mix_r12_rep0_20261121-111746          200     77.5%       83.9 (31)      76.3 (169)
+qa_lru_seq_rep0_20261121-110933               50     78.0%       75.0 (40)       90.0 (10)
+qa_off_mix_r6_rep0_20261121-111145           200     78.0%               -      78.0 (200)
+qa_off_seq_rep0_20261121-110720               50     78.0%               -       78.0 (50)
+qa_df30q_mix_r12_rep0_20261209-0540          200     78.0%       92.3 (26)      75.9 (174)
+qa_df30q_seq_rep0_20261209-053146             50     78.0%       75.0 (40)       90.0 (10)
+qa_lru_mix_r12_rep0_20261209-053403          200     77.5%       83.9 (31)      76.3 (169)
+qa_s3fifo_mix_r12_rep0_20261209-055          200     78.0%       89.7 (29)      76.0 (171)
+qa_slru75_mix_r12_rep0_20261209-054          200     78.0%       92.3 (26)      75.9 (174)
+correct = a gold answer appears in the first non-empty line of the output (SQuAD normalization)

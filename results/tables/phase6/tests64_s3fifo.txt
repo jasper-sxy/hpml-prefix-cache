@@ -1,0 +1,1012 @@
+....................................................F...............FF........................................................................................................................FFFF...................................................................FF................................................................................................................................. [ 79%]
+...........................................................................................F..........                                                                                                                                                                                                                                                                                                   [100%]
+=================================================================================================================================================================================================== FAILURES ===================================================================================================================================================================================================
+______________________________________________________________________________________________________________________________________________________________ test_hisparse_prefix_hit_under_pressure_adopts_surviving_copies[10-adopted_pages1] ______________________________________________________________________________________________________________________________________________________________
+
+free_blocks = 10, adopted_pages = [0, 1]
+
+    @pytest.mark.parametrize("free_blocks,adopted_pages", [(7, []), (10, [0, 1])])
+    def test_hisparse_prefix_hit_under_pressure_adopts_surviving_copies(
+        free_blocks, adopted_pages
+    ):
+        """A host prefix hit must not starve its own allocation of free blocks.
+    
+        Admission counts free GPU copies as free, but adopting a copy pins it. When
+        adoption ran before the hit's allocation, it took blocks the allocation was
+        promised and the pool ran dry (``Cannot get N free blocks``). The allocation
+        now goes first, evicting a prefix's copies tail first; the copies it leaves
+        are adopted.
+        """
+        manager = make_hisparse_kv_cache_manager(32, 16, enable_caching=True)
+        tokens = list(range(4 * HISPARSE_BLOCK_SIZE))
+        original = make_request("original", tokens, HISPARSE_BLOCK_SIZE, sha256)
+        assert (
+            _allocate_scheduled(manager, original, num_new_tokens=len(tokens)) is not None
+        )
+        _publish_hisparse_pages(manager)
+        copy_ids = [block.block_id for block in manager.get_blocks("original").blocks[2]]
+        manager.free(original)
+        pool = manager.block_pool
+        pool.get_new_blocks(pool.get_num_free_blocks() - free_blocks)
+    
+        resumed = make_request("resumed", tokens, HISPARSE_BLOCK_SIZE, sha256)
+        computed, num_computed, _ = manager.get_computed_blocks(resumed)
+        assert num_computed == 3 * HISPARSE_BLOCK_SIZE
+        assert _allocate_scheduled(
+            manager,
+            resumed,
+            num_new_tokens=len(tokens) - num_computed,
+            num_new_computed_tokens=num_computed,
+            new_computed_blocks=computed,
+        )
+    
+        resident_ids = _resident_block_ids(manager, "resumed")
+>       assert resident_ids[:3] == [
+            copy_ids[page] if page in adopted_pages else pool.null_block.block_id
+            for page in range(3)
+        ]
+E       assert [5, 6, 7] == [5, 6, 0]
+E         
+E         At index 2 diff: 7 != 0
+E         Use -v to get more diff
+
+tests/v1/core/test_prefix_caching.py:1314: AssertionError
+_____________________________________________________________________________________________________________________________________________________________________________________________ test_prefill[sha256] _____________________________________________________________________________________________________________________________________________________________________________________________
+
+hash_fn = <function sha256 at 0x7f54731814e0>
+
+    @pytest.mark.parametrize("hash_fn", [sha256, sha256_cbor])
+    def test_prefill(hash_fn):
+        block_size = 16
+        manager = make_kv_cache_manager(
+            make_kv_cache_config(block_size, 11),
+            max_model_len=8192,
+            enable_caching=True,
+            hash_block_size=block_size,
+        )
+    
+        # Complete 3 blocks (48 tokens)
+        common_token_ids = [i for i in range(3) for _ in range(16)]
+    
+        # Fully cache miss
+        # Incomplete 1 block (7 tokens)
+        unique_token_ids = [3] * 7
+        all_token_ids = common_token_ids + unique_token_ids
+        req0 = make_request("0", all_token_ids, block_size, hash_fn)
+        computed_blocks, num_computed_tokens, _ = manager.get_computed_blocks(req0)
+        assert len(req0.block_hashes) == 3
+        assert not computed_blocks.blocks[0]
+        assert num_computed_tokens == 0
+        blocks = manager.allocate_slots(
+            req0, 55, len(computed_blocks.blocks[0]) * 16, computed_blocks
+        )
+        assert blocks is not None and blocks.get_block_ids() == ([1, 2, 3, 4],)
+    
+        # Check full block metadata
+        parent_block_hash = None
+        for block_id in (1, 2, 3):
+            block_tokens = tuple(all_token_ids[(block_id - 1) * 16 : block_id * 16])
+            block_hash = hash_block_tokens(hash_fn, parent_block_hash, block_tokens)
+            blk_hash = manager.block_pool.blocks[block_id].block_hash
+            assert blk_hash is not None
+            assert get_block_hash(blk_hash) == block_hash
+            assert get_group_id(blk_hash) == 0
+            assert manager.block_pool.blocks[block_id].ref_cnt == 1
+            parent_block_hash = block_hash
+    
+        # Check partial block metadata
+        for block_id in (4,):
+            assert manager.block_pool.blocks[block_id].block_hash is None
+            assert manager.block_pool.blocks[block_id].ref_cnt == 1
+    
+        # Cache hit in the common prefix when the original block is still in use.
+        # Incomplete 1 block (5 tokens)
+        unique_token_ids = [3] * 5
+        req1 = make_request("1", common_token_ids + unique_token_ids, block_size, hash_fn)
+        computed_blocks, num_computed_tokens, _ = manager.get_computed_blocks(req1)
+        assert len(req1.block_hashes) == 3
+        assert computed_blocks.get_block_ids() == ([1, 2, 3],)
+        assert num_computed_tokens == 3 * 16
+        num_new_tokens = 53 - 3 * 16
+        blocks = manager.allocate_slots(
+            req1, num_new_tokens, len(computed_blocks.blocks[0]) * 16, computed_blocks
+        )
+        assert blocks is not None and blocks.get_block_ids() == ([5],)
+        for block in computed_blocks.blocks[0]:
+            assert block.ref_cnt == 2
+    
+        # At this point, we should have 5 free blocks left.
+        free_block_queue = manager.block_pool.free_block_queue
+        assert free_block_queue.num_free_blocks == 5
+    
+        manager.free(req0)
+        manager.free(req1)
+    
+        # All blocks should be available.
+        assert free_block_queue.num_free_blocks == 10
+        # The order should be
+        # [partial without hashes from req1 and req0 (5, 4) - prepended for immediate reuse]
+        # [unallocated (6, 7, 8, 9, 10)]
+        # [common (3, 2, 1)]
+        assert [
+            b.block_id for b in manager.block_pool.free_block_queue.get_all_free_blocks()
+        ] == [5, 4, 6, 7, 8, 9, 10, 3, 2, 1]
+    
+        # Cache hit in the common prefix when the original block is already free.
+        # Incomplete 1 block (6 tokens)
+        unique_token_ids = [3] * 6
+        req2 = make_request("2", common_token_ids + unique_token_ids, block_size, hash_fn)
+        computed_blocks, num_computed_tokens, _ = manager.get_computed_blocks(req2)
+        assert len(req2.block_hashes) == 3
+        assert computed_blocks.get_block_ids() == ([1, 2, 3],)
+        assert num_computed_tokens == 3 * 16
+        num_new_tokens = 53 - 3 * 16
+        blocks = manager.allocate_slots(
+            req2, num_new_tokens, len(computed_blocks.blocks[0]) * 16, computed_blocks
+        )
+        assert blocks is not None and blocks.get_block_ids() == ([5],)  # reuse partial [5]
+    
+        # Although we only have 6 free blocks, we have 8 blocks in
+        # the free block queue due to lazy removal.
+        assert free_block_queue.num_free_blocks == 6
+        assert all([b.ref_cnt == 0 for b in free_block_queue.get_all_free_blocks()])
+        assert len([b for b in free_block_queue.get_all_free_blocks()]) == 6
+    
+        manager.free(req2)
+    
+        # Cache miss and eviction.
+        req3 = make_request("3", [99] * (16 * 10), block_size, hash_fn)
+        computed_blocks, num_computed_tokens, _ = manager.get_computed_blocks(req3)
+        assert not computed_blocks.blocks[0]
+        assert num_computed_tokens == 0
+        blocks = manager.allocate_slots(
+            req3, 16 * 10, len(computed_blocks.blocks[0]) * 16, computed_blocks
+        )
+        # This block ID order also checks the eviction order.
+        assert blocks is not None and blocks.get_block_ids() == (
+            [5, 4, 6, 7, 8, 9, 10, 3, 2, 1],
+        )
+    
+        assert free_block_queue.num_free_blocks == 0
+        assert (
+>           free_block_queue.fake_free_list_head.next_free_block
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+            is free_block_queue.fake_free_list_tail
+        )
+E       AttributeError: 'S3FIFO' object has no attribute 'fake_free_list_head'
+
+tests/v1/core/test_prefix_caching.py:1904: AttributeError
+__________________________________________________________________________________________________________________________________________________________________________________________ test_prefill[sha256_cbor] ___________________________________________________________________________________________________________________________________________________________________________________________
+
+hash_fn = <function sha256_cbor at 0x7f547311ac00>
+
+    @pytest.mark.parametrize("hash_fn", [sha256, sha256_cbor])
+    def test_prefill(hash_fn):
+        block_size = 16
+        manager = make_kv_cache_manager(
+            make_kv_cache_config(block_size, 11),
+            max_model_len=8192,
+            enable_caching=True,
+            hash_block_size=block_size,
+        )
+    
+        # Complete 3 blocks (48 tokens)
+        common_token_ids = [i for i in range(3) for _ in range(16)]
+    
+        # Fully cache miss
+        # Incomplete 1 block (7 tokens)
+        unique_token_ids = [3] * 7
+        all_token_ids = common_token_ids + unique_token_ids
+        req0 = make_request("0", all_token_ids, block_size, hash_fn)
+        computed_blocks, num_computed_tokens, _ = manager.get_computed_blocks(req0)
+        assert len(req0.block_hashes) == 3
+        assert not computed_blocks.blocks[0]
+        assert num_computed_tokens == 0
+        blocks = manager.allocate_slots(
+            req0, 55, len(computed_blocks.blocks[0]) * 16, computed_blocks
+        )
+        assert blocks is not None and blocks.get_block_ids() == ([1, 2, 3, 4],)
+    
+        # Check full block metadata
+        parent_block_hash = None
+        for block_id in (1, 2, 3):
+            block_tokens = tuple(all_token_ids[(block_id - 1) * 16 : block_id * 16])
+            block_hash = hash_block_tokens(hash_fn, parent_block_hash, block_tokens)
+            blk_hash = manager.block_pool.blocks[block_id].block_hash
+            assert blk_hash is not None
+            assert get_block_hash(blk_hash) == block_hash
+            assert get_group_id(blk_hash) == 0
+            assert manager.block_pool.blocks[block_id].ref_cnt == 1
+            parent_block_hash = block_hash
+    
+        # Check partial block metadata
+        for block_id in (4,):
+            assert manager.block_pool.blocks[block_id].block_hash is None
+            assert manager.block_pool.blocks[block_id].ref_cnt == 1
+    
+        # Cache hit in the common prefix when the original block is still in use.
+        # Incomplete 1 block (5 tokens)
+        unique_token_ids = [3] * 5
+        req1 = make_request("1", common_token_ids + unique_token_ids, block_size, hash_fn)
+        computed_blocks, num_computed_tokens, _ = manager.get_computed_blocks(req1)
+        assert len(req1.block_hashes) == 3
+        assert computed_blocks.get_block_ids() == ([1, 2, 3],)
+        assert num_computed_tokens == 3 * 16
+        num_new_tokens = 53 - 3 * 16
+        blocks = manager.allocate_slots(
+            req1, num_new_tokens, len(computed_blocks.blocks[0]) * 16, computed_blocks
+        )
+        assert blocks is not None and blocks.get_block_ids() == ([5],)
+        for block in computed_blocks.blocks[0]:
+            assert block.ref_cnt == 2
+    
+        # At this point, we should have 5 free blocks left.
+        free_block_queue = manager.block_pool.free_block_queue
+        assert free_block_queue.num_free_blocks == 5
+    
+        manager.free(req0)
+        manager.free(req1)
+    
+        # All blocks should be available.
+        assert free_block_queue.num_free_blocks == 10
+        # The order should be
+        # [partial without hashes from req1 and req0 (5, 4) - prepended for immediate reuse]
+        # [unallocated (6, 7, 8, 9, 10)]
+        # [common (3, 2, 1)]
+        assert [
+            b.block_id for b in manager.block_pool.free_block_queue.get_all_free_blocks()
+        ] == [5, 4, 6, 7, 8, 9, 10, 3, 2, 1]
+    
+        # Cache hit in the common prefix when the original block is already free.
+        # Incomplete 1 block (6 tokens)
+        unique_token_ids = [3] * 6
+        req2 = make_request("2", common_token_ids + unique_token_ids, block_size, hash_fn)
+        computed_blocks, num_computed_tokens, _ = manager.get_computed_blocks(req2)
+        assert len(req2.block_hashes) == 3
+        assert computed_blocks.get_block_ids() == ([1, 2, 3],)
+        assert num_computed_tokens == 3 * 16
+        num_new_tokens = 53 - 3 * 16
+        blocks = manager.allocate_slots(
+            req2, num_new_tokens, len(computed_blocks.blocks[0]) * 16, computed_blocks
+        )
+        assert blocks is not None and blocks.get_block_ids() == ([5],)  # reuse partial [5]
+    
+        # Although we only have 6 free blocks, we have 8 blocks in
+        # the free block queue due to lazy removal.
+        assert free_block_queue.num_free_blocks == 6
+        assert all([b.ref_cnt == 0 for b in free_block_queue.get_all_free_blocks()])
+        assert len([b for b in free_block_queue.get_all_free_blocks()]) == 6
+    
+        manager.free(req2)
+    
+        # Cache miss and eviction.
+        req3 = make_request("3", [99] * (16 * 10), block_size, hash_fn)
+        computed_blocks, num_computed_tokens, _ = manager.get_computed_blocks(req3)
+        assert not computed_blocks.blocks[0]
+        assert num_computed_tokens == 0
+        blocks = manager.allocate_slots(
+            req3, 16 * 10, len(computed_blocks.blocks[0]) * 16, computed_blocks
+        )
+        # This block ID order also checks the eviction order.
+        assert blocks is not None and blocks.get_block_ids() == (
+            [5, 4, 6, 7, 8, 9, 10, 3, 2, 1],
+        )
+    
+        assert free_block_queue.num_free_blocks == 0
+        assert (
+>           free_block_queue.fake_free_list_head.next_free_block
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+            is free_block_queue.fake_free_list_tail
+        )
+E       AttributeError: 'S3FIFO' object has no attribute 'fake_free_list_head'
+
+tests/v1/core/test_prefix_caching.py:1904: AttributeError
+______________________________________________________________________________________________________________________________________________________________________________________ test_cache_hit_local_and_external _______________________________________________________________________________________________________________________________________________________________________________________
+
+    def test_cache_hit_local_and_external():
+        # Regression test for #33775: when a request hits the local prefix cache
+        # in one KV cache group and needs external (connector) blocks in another,
+        # the external allocation of an earlier group must not evict the local
+        # cache-hit blocks of a later group. Otherwise the same physical block can
+        # be handed out twice, producing duplicate block IDs / ref_cnt corruption.
+        block_size = 16
+        kv_cache_config = make_kv_cache_config_hybrid_model(block_size, 31, 100)
+        del kv_cache_config.kv_cache_groups[2:]
+        req_id = "test"
+        manager = make_kv_cache_manager(
+            kv_cache_config,
+            max_model_len=8192,
+            enable_caching=True,
+            hash_block_size=block_size,
+            use_eagle=True,
+        )
+    
+        top_blocks = []
+>       head = manager.block_pool.free_block_queue.fake_free_list_head
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: 'S3FIFO' object has no attribute 'fake_free_list_head'
+
+tests/v1/core/test_prefix_caching.py:5711: AttributeError
+________________________________________________________________________________________________________________________________________________________________________________ test_cache_hit_local_and_external_three_groups ________________________________________________________________________________________________________________________________________________________________________________
+
+    def test_cache_hit_local_and_external_three_groups():
+        # Scenario 1 (issue #33775): SWA + full attention with *three* KV cache
+        # groups (1 full + 2 sliding-window). A local prefix hit in some groups
+        # combined with external (connector) blocks in others must not let one
+        # group's external `get_new_blocks` evict another group's not-yet-touched
+        # cache-hit blocks, which would hand the same physical block out twice.
+        manager = _make_two_phase_manager(num_groups=3)
+>       _cross_group_cache_hit(manager, "test", num_groups=3)
+
+tests/v1/core/test_prefix_caching.py:5820: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/v1/core/test_prefix_caching.py:5777: in _cross_group_cache_hit
+    hit_blocks = _take_free_blocks(manager, num_groups * local_blocks_per_group)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+manager = <vllm.v1.core.kv_cache_manager.KVCacheManager object at 0x7f54750a8320>, num_blocks = 15
+
+    def _take_free_blocks(manager: KVCacheManager, num_blocks: int) -> list[KVCacheBlock]:
+        """Grab the first ``num_blocks`` blocks at the head of the free queue
+        without removing them. These ref_cnt==0 blocks stand in for evictable
+        cache-hit blocks left behind by a previous (e.g. preempted) request, and
+        sitting at the head guarantees a later group's external ``get_new_blocks``
+        would contend for them on unpatched code (issue #33775)."""
+        blocks: list[KVCacheBlock] = []
+>       head = manager.block_pool.free_block_queue.fake_free_list_head
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: 'S3FIFO' object has no attribute 'fake_free_list_head'
+
+tests/v1/core/test_prefix_caching.py:5739: AttributeError
+____________________________________________________________________________________________________________________________________________________________________ test_cache_hit_local_and_external_three_groups_preempt_and_reallocate _____________________________________________________________________________________________________________________________________________________________________
+
+    def test_cache_hit_local_and_external_three_groups_preempt_and_reallocate():
+        # Scenario 2: the same 3-group hybrid config, but the request is preempted
+        # (freed) and then reallocated. After the free, the coordinator must treat
+        # the request as new again so external blocks are re-allocated, and the
+        # two-phase ordering must still prevent cross-group double allocation when
+        # reallocating against the now-evictable cache-hit blocks.
+        manager = _make_two_phase_manager(num_groups=3)
+    
+>       request = _cross_group_cache_hit(manager, "test", num_groups=3)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/v1/core/test_prefix_caching.py:5832: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/v1/core/test_prefix_caching.py:5777: in _cross_group_cache_hit
+    hit_blocks = _take_free_blocks(manager, num_groups * local_blocks_per_group)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+manager = <vllm.v1.core.kv_cache_manager.KVCacheManager object at 0x7f54750a9670>, num_blocks = 15
+
+    def _take_free_blocks(manager: KVCacheManager, num_blocks: int) -> list[KVCacheBlock]:
+        """Grab the first ``num_blocks`` blocks at the head of the free queue
+        without removing them. These ref_cnt==0 blocks stand in for evictable
+        cache-hit blocks left behind by a previous (e.g. preempted) request, and
+        sitting at the head guarantees a later group's external ``get_new_blocks``
+        would contend for them on unpatched code (issue #33775)."""
+        blocks: list[KVCacheBlock] = []
+>       head = manager.block_pool.free_block_queue.fake_free_list_head
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: 'S3FIFO' object has no attribute 'fake_free_list_head'
+
+tests/v1/core/test_prefix_caching.py:5739: AttributeError
+_____________________________________________________________________________________________________________________________________________________________________ test_cache_hit_local_and_external_two_groups_preempt_and_reallocate ______________________________________________________________________________________________________________________________________________________________________
+
+    def test_cache_hit_local_and_external_two_groups_preempt_and_reallocate():
+        # Scenario 3: the minimal 2-group hybrid config (1 full + 1 sliding-window)
+        # exercised through the same preempt -> reallocate cycle as scenario 2.
+        manager = _make_two_phase_manager(num_groups=2)
+    
+>       request = _cross_group_cache_hit(manager, "test", num_groups=2)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/v1/core/test_prefix_caching.py:5855: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/v1/core/test_prefix_caching.py:5777: in _cross_group_cache_hit
+    hit_blocks = _take_free_blocks(manager, num_groups * local_blocks_per_group)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+manager = <vllm.v1.core.kv_cache_manager.KVCacheManager object at 0x7f54750aa570>, num_blocks = 10
+
+    def _take_free_blocks(manager: KVCacheManager, num_blocks: int) -> list[KVCacheBlock]:
+        """Grab the first ``num_blocks`` blocks at the head of the free queue
+        without removing them. These ref_cnt==0 blocks stand in for evictable
+        cache-hit blocks left behind by a previous (e.g. preempted) request, and
+        sitting at the head guarantees a later group's external ``get_new_blocks``
+        would contend for them on unpatched code (issue #33775)."""
+        blocks: list[KVCacheBlock] = []
+>       head = manager.block_pool.free_block_queue.fake_free_list_head
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: 'S3FIFO' object has no attribute 'fake_free_list_head'
+
+tests/v1/core/test_prefix_caching.py:5739: AttributeError
+____________________________________________________________________________________________________________________________________________________________________ test_async_scheduling_pp_allows_rescheduling_with_output_placeholders _____________________________________________________________________________________________________________________________________________________________________
+
+    def test_async_scheduling_pp_allows_rescheduling_with_output_placeholders():
+        """Async scheduling + PP: allow multi-step in-flight scheduling per request."""
+>       scheduler = create_scheduler(async_scheduling=True, pipeline_parallel_size=2)
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/v1/core/test_scheduler.py:723: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+model = 'facebook/opt-125m', max_num_seqs = 16, max_num_active_seqs = None, max_num_batched_tokens = 8192, enable_chunked_prefill = True, enable_prefix_caching = False, long_prefill_token_threshold = 0, long_prefill_token_threshold_adaptive = False, disable_chunked_mm_input = False, mm_encoder_only = False, use_kv_connector = None, kv_role = 'kv_both', num_blocks = 10000, block_size = 16
+max_model_len = 8192, num_speculative_tokens = None, speculative_method = None, parallel_drafting = False, skip_tokenizer_init = False, async_scheduling = True, pipeline_parallel_size = 2, data_parallel_size = 1, num_speculative_tokens_per_batch_size = None, use_ec_connector = False, ec_role = None, use_v2_model_runner = None, kv_cache_spec = None, runner = 'auto'
+per_request_spec_decode_metrics = 'none', prefill_schedule_interval = 1, scheduling_policy = 'fcfs', diffusion_canvas_length = None, scheduler_cls = None, lora_config = None, speculative_config = None
+
+    def create_scheduler(
+        model: str = "facebook/opt-125m",
+        max_num_seqs: int = 16,
+        max_num_active_seqs: int | None = None,
+        max_num_batched_tokens: int = 8192,
+        enable_chunked_prefill: bool = True,
+        enable_prefix_caching: bool = False,
+        long_prefill_token_threshold: int = 0,
+        long_prefill_token_threshold_adaptive: bool = False,
+        disable_chunked_mm_input: bool = False,
+        mm_encoder_only: bool = False,
+        use_kv_connector: None | bool | str | MockKVConfig = None,
+        kv_role: str = "kv_both",
+        num_blocks: int = 10000,
+        block_size: int = 16,
+        max_model_len: int | None = None,
+        num_speculative_tokens: int | None = None,
+        speculative_method: str | None = None,
+        parallel_drafting: bool = False,
+        skip_tokenizer_init: bool = False,
+        async_scheduling: bool = False,
+        pipeline_parallel_size: int = 1,
+        data_parallel_size: int = 1,
+        num_speculative_tokens_per_batch_size: list[tuple[int, int, int]] | None = None,
+        use_ec_connector: bool = False,
+        ec_role: str | None = None,
+        use_v2_model_runner: bool | None = None,
+        kv_cache_spec: KVCacheSpec | None = None,
+        runner: RunnerOption = "auto",
+        per_request_spec_decode_metrics: str = "none",
+        prefill_schedule_interval: int = 1,
+        scheduling_policy: SchedulerPolicy = "fcfs",
+        diffusion_canvas_length: int | None = None,
+        scheduler_cls: type[Scheduler] | None = None,
+        lora_config: LoRAConfig | None = None,
+        speculative_config: SpeculativeConfig | None = None,
+    ) -> Scheduler | AsyncScheduler:
+        """Create scheduler under test.
+    
+        Args:
+          model: model under test
+          max_num_seqs: max sequences to schedule
+          max_num_batch_tokens: max num tokens to batch
+          enable_prefix_caching: optionally force APC config
+                                 (True/False) or use default
+                                 (False)
+          long_prefill_token_threshold: cap on prefill chunk size
+          long_prefill_token_threshold_adaptive: floor the cap at a
+                                 fair share of the token budget
+    
+        Returns:
+          {class}`Scheduler` instance
+    
+        """
+        model_config = ModelConfig(
+            model=model,
+            trust_remote_code=True,
+            dtype="float16",
+            seed=42,
+            skip_tokenizer_init=skip_tokenizer_init,
+            # The scheduler reads model_config.max_model_len, not the
+            # SchedulerConfig one, so both must agree.
+            max_model_len=max_model_len,
+            runner=runner,
+        )
+        if mm_encoder_only:
+            model_config.multimodal_config.mm_encoder_only = True
+        if use_ec_connector and ec_role == "ec_producer":
+            model_config.multimodal_config = MultiModalConfig()
+        if max_model_len is None:
+            max_model_len = max_num_batched_tokens
+        scheduler_config = SchedulerConfig(
+            max_num_seqs=max_num_seqs,
+            max_num_active_seqs=max_num_active_seqs,
+            max_num_batched_tokens=max_num_batched_tokens,
+            max_model_len=max_model_len,
+            long_prefill_token_threshold=long_prefill_token_threshold,
+            long_prefill_token_threshold_adaptive=(long_prefill_token_threshold_adaptive),
+            disable_chunked_mm_input=disable_chunked_mm_input,
+            enable_chunked_prefill=enable_chunked_prefill,
+            async_scheduling=async_scheduling,
+            is_encoder_decoder=model_config.is_encoder_decoder,
+            prefill_schedule_interval=prefill_schedule_interval,
+            # Ensure admission/preemption mechanics are deterministic
+            watermark=0.0,
+            policy=scheduling_policy,
+        )
+        # Cache config, optionally force APC
+        cache_config = CacheConfig(
+            block_size=block_size,
+            gpu_memory_utilization=0.9,
+            cache_dtype="auto",
+            enable_prefix_caching=enable_prefix_caching,
+        )
+        kv_transfer_config = None
+        if isinstance(use_kv_connector, MockKVConfig):
+            kv_transfer_config = KVTransferConfig(
+                kv_connector="MockKVConnector",
+                kv_role=kv_role,
+                kv_connector_extra_config={
+                    "matched_tokens": use_kv_connector.matched_tokens,
+                    "is_async": use_kv_connector.is_async,
+                    "num_defers_before_matching": (
+                        use_kv_connector.num_defers_before_matching
+                    ),
+                },
+            )
+        elif isinstance(use_kv_connector, str):
+            kv_transfer_config = KVTransferConfig(
+                kv_connector=use_kv_connector,
+                kv_role=kv_role,
+            )
+        elif use_kv_connector:
+            kv_transfer_config = KVTransferConfig(
+                kv_connector="ExampleConnector",
+                kv_role=kv_role,
+                kv_connector_extra_config={"shared_storage_path": "local_storage"},
+            )
+    
+        if num_speculative_tokens is not None:
+            assert speculative_config is None
+            spec_kwargs: dict = dict(
+                model="ngram", num_speculative_tokens=num_speculative_tokens
+            )
+            if num_speculative_tokens_per_batch_size is not None:
+                spec_kwargs["num_speculative_tokens_per_batch_size"] = (
+                    num_speculative_tokens_per_batch_size
+                )
+            if speculative_method is not None:
+                spec_kwargs["method"] = speculative_method
+                spec_kwargs["prompt_lookup_max"] = num_speculative_tokens
+                spec_kwargs["prompt_lookup_min"] = 1
+            speculative_config = SpeculativeConfig(**spec_kwargs)
+            speculative_config.parallel_drafting = parallel_drafting
+    
+        ec_transfer_config = (
+            ECTransferConfig(
+                ec_connector="ECExampleConnector",
+                ec_role=ec_role,
+                ec_connector_extra_config={"shared_storage_path": "/tmp/ec_test"},
+            )
+            if use_ec_connector
+            else None
+        )
+    
+        diffusion_config: DiffusionConfig | None = None
+        if diffusion_canvas_length is not None:
+            # A diffusion checkpoint declares its canvas in the HF config.
+            model_config.hf_config.canvas_length = diffusion_canvas_length
+            diffusion_config = DiffusionConfig(canvas_length=diffusion_canvas_length)
+    
+        vllm_config = VllmConfig(
+            scheduler_config=scheduler_config,
+            model_config=model_config,
+            cache_config=cache_config,
+>           parallel_config=ParallelConfig(
+                pipeline_parallel_size=pipeline_parallel_size,
+                data_parallel_size=data_parallel_size,
+            ),
+            kv_transfer_config=kv_transfer_config,
+            speculative_config=speculative_config,
+            diffusion_config=diffusion_config,
+            ec_transfer_config=ec_transfer_config,
+            lora_config=lora_config,
+            observability_config=ObservabilityConfig(
+                per_request_spec_decode_metrics=per_request_spec_decode_metrics,
+            ),
+        )
+E       pydantic_core._pydantic_core.ValidationError: 1 validation error for ParallelConfig
+E         Value error, World size (2) is larger than the number of available GPUs (1) in this node. If this is intentional and you are using:
+E       - ray, set '--distributed-executor-backend ray'.
+E       - multiprocessing, set '--nnodes' appropriately. [type=value_error, input_value=ArgsKwargs((), {'pipeline...data_parallel_size': 1}), input_type=ArgsKwargs]
+E           For further information visit https://errors.pydantic.dev/2.14/v/value_error
+
+tests/v1/core/utils.py:215: ValidationError
+____________________________________________________________________________________________________________________________________________________________________________ test_max_loras_counts_running_request_awaiting_output _____________________________________________________________________________________________________________________________________________________________________________
+
+    def test_max_loras_counts_running_request_awaiting_output():
+        """PP: a running request with its prompt fully scheduled is skipped until
+        its output returns, but still holds its LoRA slot, so a request with
+        another adapter must not be admitted in the meantime."""
+>       scheduler = create_scheduler(
+            pipeline_parallel_size=2, lora_config=LoRAConfig(max_loras=1)
+        )
+
+tests/v1/core/test_scheduler.py:746: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+model = 'facebook/opt-125m', max_num_seqs = 16, max_num_active_seqs = None, max_num_batched_tokens = 8192, enable_chunked_prefill = True, enable_prefix_caching = False, long_prefill_token_threshold = 0, long_prefill_token_threshold_adaptive = False, disable_chunked_mm_input = False, mm_encoder_only = False, use_kv_connector = None, kv_role = 'kv_both', num_blocks = 10000, block_size = 16
+max_model_len = 8192, num_speculative_tokens = None, speculative_method = None, parallel_drafting = False, skip_tokenizer_init = False, async_scheduling = False, pipeline_parallel_size = 2, data_parallel_size = 1, num_speculative_tokens_per_batch_size = None, use_ec_connector = False, ec_role = None, use_v2_model_runner = None, kv_cache_spec = None, runner = 'auto'
+per_request_spec_decode_metrics = 'none', prefill_schedule_interval = 1, scheduling_policy = 'fcfs', diffusion_canvas_length = None, scheduler_cls = None
+lora_config = LoRAConfig(max_lora_rank=16, max_loras=1, fully_sharded_loras=False, max_cpu_loras=1, lora_dtype='auto', target_module...cialize_active_lora=False, enable_mixed_moe_lora_format=False, enable_moe_shared_loras=False, max_lora_cls_labels=None), speculative_config = None
+
+    def create_scheduler(
+        model: str = "facebook/opt-125m",
+        max_num_seqs: int = 16,
+        max_num_active_seqs: int | None = None,
+        max_num_batched_tokens: int = 8192,
+        enable_chunked_prefill: bool = True,
+        enable_prefix_caching: bool = False,
+        long_prefill_token_threshold: int = 0,
+        long_prefill_token_threshold_adaptive: bool = False,
+        disable_chunked_mm_input: bool = False,
+        mm_encoder_only: bool = False,
+        use_kv_connector: None | bool | str | MockKVConfig = None,
+        kv_role: str = "kv_both",
+        num_blocks: int = 10000,
+        block_size: int = 16,
+        max_model_len: int | None = None,
+        num_speculative_tokens: int | None = None,
+        speculative_method: str | None = None,
+        parallel_drafting: bool = False,
+        skip_tokenizer_init: bool = False,
+        async_scheduling: bool = False,
+        pipeline_parallel_size: int = 1,
+        data_parallel_size: int = 1,
+        num_speculative_tokens_per_batch_size: list[tuple[int, int, int]] | None = None,
+        use_ec_connector: bool = False,
+        ec_role: str | None = None,
+        use_v2_model_runner: bool | None = None,
+        kv_cache_spec: KVCacheSpec | None = None,
+        runner: RunnerOption = "auto",
+        per_request_spec_decode_metrics: str = "none",
+        prefill_schedule_interval: int = 1,
+        scheduling_policy: SchedulerPolicy = "fcfs",
+        diffusion_canvas_length: int | None = None,
+        scheduler_cls: type[Scheduler] | None = None,
+        lora_config: LoRAConfig | None = None,
+        speculative_config: SpeculativeConfig | None = None,
+    ) -> Scheduler | AsyncScheduler:
+        """Create scheduler under test.
+    
+        Args:
+          model: model under test
+          max_num_seqs: max sequences to schedule
+          max_num_batch_tokens: max num tokens to batch
+          enable_prefix_caching: optionally force APC config
+                                 (True/False) or use default
+                                 (False)
+          long_prefill_token_threshold: cap on prefill chunk size
+          long_prefill_token_threshold_adaptive: floor the cap at a
+                                 fair share of the token budget
+    
+        Returns:
+          {class}`Scheduler` instance
+    
+        """
+        model_config = ModelConfig(
+            model=model,
+            trust_remote_code=True,
+            dtype="float16",
+            seed=42,
+            skip_tokenizer_init=skip_tokenizer_init,
+            # The scheduler reads model_config.max_model_len, not the
+            # SchedulerConfig one, so both must agree.
+            max_model_len=max_model_len,
+            runner=runner,
+        )
+        if mm_encoder_only:
+            model_config.multimodal_config.mm_encoder_only = True
+        if use_ec_connector and ec_role == "ec_producer":
+            model_config.multimodal_config = MultiModalConfig()
+        if max_model_len is None:
+            max_model_len = max_num_batched_tokens
+        scheduler_config = SchedulerConfig(
+            max_num_seqs=max_num_seqs,
+            max_num_active_seqs=max_num_active_seqs,
+            max_num_batched_tokens=max_num_batched_tokens,
+            max_model_len=max_model_len,
+            long_prefill_token_threshold=long_prefill_token_threshold,
+            long_prefill_token_threshold_adaptive=(long_prefill_token_threshold_adaptive),
+            disable_chunked_mm_input=disable_chunked_mm_input,
+            enable_chunked_prefill=enable_chunked_prefill,
+            async_scheduling=async_scheduling,
+            is_encoder_decoder=model_config.is_encoder_decoder,
+            prefill_schedule_interval=prefill_schedule_interval,
+            # Ensure admission/preemption mechanics are deterministic
+            watermark=0.0,
+            policy=scheduling_policy,
+        )
+        # Cache config, optionally force APC
+        cache_config = CacheConfig(
+            block_size=block_size,
+            gpu_memory_utilization=0.9,
+            cache_dtype="auto",
+            enable_prefix_caching=enable_prefix_caching,
+        )
+        kv_transfer_config = None
+        if isinstance(use_kv_connector, MockKVConfig):
+            kv_transfer_config = KVTransferConfig(
+                kv_connector="MockKVConnector",
+                kv_role=kv_role,
+                kv_connector_extra_config={
+                    "matched_tokens": use_kv_connector.matched_tokens,
+                    "is_async": use_kv_connector.is_async,
+                    "num_defers_before_matching": (
+                        use_kv_connector.num_defers_before_matching
+                    ),
+                },
+            )
+        elif isinstance(use_kv_connector, str):
+            kv_transfer_config = KVTransferConfig(
+                kv_connector=use_kv_connector,
+                kv_role=kv_role,
+            )
+        elif use_kv_connector:
+            kv_transfer_config = KVTransferConfig(
+                kv_connector="ExampleConnector",
+                kv_role=kv_role,
+                kv_connector_extra_config={"shared_storage_path": "local_storage"},
+            )
+    
+        if num_speculative_tokens is not None:
+            assert speculative_config is None
+            spec_kwargs: dict = dict(
+                model="ngram", num_speculative_tokens=num_speculative_tokens
+            )
+            if num_speculative_tokens_per_batch_size is not None:
+                spec_kwargs["num_speculative_tokens_per_batch_size"] = (
+                    num_speculative_tokens_per_batch_size
+                )
+            if speculative_method is not None:
+                spec_kwargs["method"] = speculative_method
+                spec_kwargs["prompt_lookup_max"] = num_speculative_tokens
+                spec_kwargs["prompt_lookup_min"] = 1
+            speculative_config = SpeculativeConfig(**spec_kwargs)
+            speculative_config.parallel_drafting = parallel_drafting
+    
+        ec_transfer_config = (
+            ECTransferConfig(
+                ec_connector="ECExampleConnector",
+                ec_role=ec_role,
+                ec_connector_extra_config={"shared_storage_path": "/tmp/ec_test"},
+            )
+            if use_ec_connector
+            else None
+        )
+    
+        diffusion_config: DiffusionConfig | None = None
+        if diffusion_canvas_length is not None:
+            # A diffusion checkpoint declares its canvas in the HF config.
+            model_config.hf_config.canvas_length = diffusion_canvas_length
+            diffusion_config = DiffusionConfig(canvas_length=diffusion_canvas_length)
+    
+        vllm_config = VllmConfig(
+            scheduler_config=scheduler_config,
+            model_config=model_config,
+            cache_config=cache_config,
+>           parallel_config=ParallelConfig(
+                pipeline_parallel_size=pipeline_parallel_size,
+                data_parallel_size=data_parallel_size,
+            ),
+            kv_transfer_config=kv_transfer_config,
+            speculative_config=speculative_config,
+            diffusion_config=diffusion_config,
+            ec_transfer_config=ec_transfer_config,
+            lora_config=lora_config,
+            observability_config=ObservabilityConfig(
+                per_request_spec_decode_metrics=per_request_spec_decode_metrics,
+            ),
+        )
+E       pydantic_core._pydantic_core.ValidationError: 1 validation error for ParallelConfig
+E         Value error, World size (2) is larger than the number of available GPUs (1) in this node. If this is intentional and you are using:
+E       - ray, set '--distributed-executor-backend ray'.
+E       - multiprocessing, set '--nnodes' appropriately. [type=value_error, input_value=ArgsKwargs((), {'pipeline...data_parallel_size': 1}), input_type=ArgsKwargs]
+E           For further information visit https://errors.pydantic.dev/2.14/v/value_error
+
+tests/v1/core/utils.py:215: ValidationError
+_____________________________________________________________________________________________________________________________________________________________________________ test_diffusion_read_deferral_keeps_a_longer_pp_wait ______________________________________________________________________________________________________________________________________________________________________________
+
+    @pytest.mark.usefixtures("diffusion_model_runner")
+    def test_diffusion_read_deferral_keeps_a_longer_pp_wait():
+>       scheduler = _diffusion_scheduler(pipeline_parallel_size=3, use_v2_model_runner=True)
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/v1/core/test_scheduler.py:8539: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/v1/core/test_scheduler.py:8407: in _diffusion_scheduler
+    scheduler = create_scheduler(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+model = 'facebook/opt-125m', max_num_seqs = 16, max_num_active_seqs = None, max_num_batched_tokens = 8192, enable_chunked_prefill = True, enable_prefix_caching = False, long_prefill_token_threshold = 0, long_prefill_token_threshold_adaptive = False, disable_chunked_mm_input = False, mm_encoder_only = False, use_kv_connector = None, kv_role = 'kv_both', num_blocks = 10000, block_size = 16
+max_model_len = 8192, num_speculative_tokens = None, speculative_method = None, parallel_drafting = False, skip_tokenizer_init = False, async_scheduling = True, pipeline_parallel_size = 3, data_parallel_size = 1, num_speculative_tokens_per_batch_size = None, use_ec_connector = False, ec_role = None, use_v2_model_runner = True, kv_cache_spec = None, runner = 'auto'
+per_request_spec_decode_metrics = 'none', prefill_schedule_interval = 1, scheduling_policy = 'fcfs', diffusion_canvas_length = 8, scheduler_cls = <class 'vllm.v1.core.sched.diffusion_scheduler.DiffusionAsyncScheduler'>, lora_config = None, speculative_config = None
+
+    def create_scheduler(
+        model: str = "facebook/opt-125m",
+        max_num_seqs: int = 16,
+        max_num_active_seqs: int | None = None,
+        max_num_batched_tokens: int = 8192,
+        enable_chunked_prefill: bool = True,
+        enable_prefix_caching: bool = False,
+        long_prefill_token_threshold: int = 0,
+        long_prefill_token_threshold_adaptive: bool = False,
+        disable_chunked_mm_input: bool = False,
+        mm_encoder_only: bool = False,
+        use_kv_connector: None | bool | str | MockKVConfig = None,
+        kv_role: str = "kv_both",
+        num_blocks: int = 10000,
+        block_size: int = 16,
+        max_model_len: int | None = None,
+        num_speculative_tokens: int | None = None,
+        speculative_method: str | None = None,
+        parallel_drafting: bool = False,
+        skip_tokenizer_init: bool = False,
+        async_scheduling: bool = False,
+        pipeline_parallel_size: int = 1,
+        data_parallel_size: int = 1,
+        num_speculative_tokens_per_batch_size: list[tuple[int, int, int]] | None = None,
+        use_ec_connector: bool = False,
+        ec_role: str | None = None,
+        use_v2_model_runner: bool | None = None,
+        kv_cache_spec: KVCacheSpec | None = None,
+        runner: RunnerOption = "auto",
+        per_request_spec_decode_metrics: str = "none",
+        prefill_schedule_interval: int = 1,
+        scheduling_policy: SchedulerPolicy = "fcfs",
+        diffusion_canvas_length: int | None = None,
+        scheduler_cls: type[Scheduler] | None = None,
+        lora_config: LoRAConfig | None = None,
+        speculative_config: SpeculativeConfig | None = None,
+    ) -> Scheduler | AsyncScheduler:
+        """Create scheduler under test.
+    
+        Args:
+          model: model under test
+          max_num_seqs: max sequences to schedule
+          max_num_batch_tokens: max num tokens to batch
+          enable_prefix_caching: optionally force APC config
+                                 (True/False) or use default
+                                 (False)
+          long_prefill_token_threshold: cap on prefill chunk size
+          long_prefill_token_threshold_adaptive: floor the cap at a
+                                 fair share of the token budget
+    
+        Returns:
+          {class}`Scheduler` instance
+    
+        """
+        model_config = ModelConfig(
+            model=model,
+            trust_remote_code=True,
+            dtype="float16",
+            seed=42,
+            skip_tokenizer_init=skip_tokenizer_init,
+            # The scheduler reads model_config.max_model_len, not the
+            # SchedulerConfig one, so both must agree.
+            max_model_len=max_model_len,
+            runner=runner,
+        )
+        if mm_encoder_only:
+            model_config.multimodal_config.mm_encoder_only = True
+        if use_ec_connector and ec_role == "ec_producer":
+            model_config.multimodal_config = MultiModalConfig()
+        if max_model_len is None:
+            max_model_len = max_num_batched_tokens
+        scheduler_config = SchedulerConfig(
+            max_num_seqs=max_num_seqs,
+            max_num_active_seqs=max_num_active_seqs,
+            max_num_batched_tokens=max_num_batched_tokens,
+            max_model_len=max_model_len,
+            long_prefill_token_threshold=long_prefill_token_threshold,
+            long_prefill_token_threshold_adaptive=(long_prefill_token_threshold_adaptive),
+            disable_chunked_mm_input=disable_chunked_mm_input,
+            enable_chunked_prefill=enable_chunked_prefill,
+            async_scheduling=async_scheduling,
+            is_encoder_decoder=model_config.is_encoder_decoder,
+            prefill_schedule_interval=prefill_schedule_interval,
+            # Ensure admission/preemption mechanics are deterministic
+            watermark=0.0,
+            policy=scheduling_policy,
+        )
+        # Cache config, optionally force APC
+        cache_config = CacheConfig(
+            block_size=block_size,
+            gpu_memory_utilization=0.9,
+            cache_dtype="auto",
+            enable_prefix_caching=enable_prefix_caching,
+        )
+        kv_transfer_config = None
+        if isinstance(use_kv_connector, MockKVConfig):
+            kv_transfer_config = KVTransferConfig(
+                kv_connector="MockKVConnector",
+                kv_role=kv_role,
+                kv_connector_extra_config={
+                    "matched_tokens": use_kv_connector.matched_tokens,
+                    "is_async": use_kv_connector.is_async,
+                    "num_defers_before_matching": (
+                        use_kv_connector.num_defers_before_matching
+                    ),
+                },
+            )
+        elif isinstance(use_kv_connector, str):
+            kv_transfer_config = KVTransferConfig(
+                kv_connector=use_kv_connector,
+                kv_role=kv_role,
+            )
+        elif use_kv_connector:
+            kv_transfer_config = KVTransferConfig(
+                kv_connector="ExampleConnector",
+                kv_role=kv_role,
+                kv_connector_extra_config={"shared_storage_path": "local_storage"},
+            )
+    
+        if num_speculative_tokens is not None:
+            assert speculative_config is None
+            spec_kwargs: dict = dict(
+                model="ngram", num_speculative_tokens=num_speculative_tokens
+            )
+            if num_speculative_tokens_per_batch_size is not None:
+                spec_kwargs["num_speculative_tokens_per_batch_size"] = (
+                    num_speculative_tokens_per_batch_size
+                )
+            if speculative_method is not None:
+                spec_kwargs["method"] = speculative_method
+                spec_kwargs["prompt_lookup_max"] = num_speculative_tokens
+                spec_kwargs["prompt_lookup_min"] = 1
+            speculative_config = SpeculativeConfig(**spec_kwargs)
+            speculative_config.parallel_drafting = parallel_drafting
+    
+        ec_transfer_config = (
+            ECTransferConfig(
+                ec_connector="ECExampleConnector",
+                ec_role=ec_role,
+                ec_connector_extra_config={"shared_storage_path": "/tmp/ec_test"},
+            )
+            if use_ec_connector
+            else None
+        )
+    
+        diffusion_config: DiffusionConfig | None = None
+        if diffusion_canvas_length is not None:
+            # A diffusion checkpoint declares its canvas in the HF config.
+            model_config.hf_config.canvas_length = diffusion_canvas_length
+            diffusion_config = DiffusionConfig(canvas_length=diffusion_canvas_length)
+    
+        vllm_config = VllmConfig(
+            scheduler_config=scheduler_config,
+            model_config=model_config,
+            cache_config=cache_config,
+>           parallel_config=ParallelConfig(
+                pipeline_parallel_size=pipeline_parallel_size,
+                data_parallel_size=data_parallel_size,
+            ),
+            kv_transfer_config=kv_transfer_config,
+            speculative_config=speculative_config,
+            diffusion_config=diffusion_config,
+            ec_transfer_config=ec_transfer_config,
+            lora_config=lora_config,
+            observability_config=ObservabilityConfig(
+                per_request_spec_decode_metrics=per_request_spec_decode_metrics,
+            ),
+        )
+E       pydantic_core._pydantic_core.ValidationError: 1 validation error for ParallelConfig
+E         Value error, World size (3) is larger than the number of available GPUs (1) in this node. If this is intentional and you are using:
+E       - ray, set '--distributed-executor-backend ray'.
+E       - multiprocessing, set '--nnodes' appropriately. [type=value_error, input_value=ArgsKwargs((), {'pipeline...data_parallel_size': 1}), input_type=ArgsKwargs]
+E           For further information visit https://errors.pydantic.dev/2.14/v/value_error
+
+tests/v1/core/utils.py:215: ValidationError
+=========================================================================================================================================================================================== short test summary info ============================================================================================================================================================================================
+FAILED tests/v1/core/test_prefix_caching.py::test_hisparse_prefix_hit_under_pressure_adopts_surviving_copies[10-adopted_pages1] - assert [5, 6, 7] == [5, 6, 0]
+FAILED tests/v1/core/test_prefix_caching.py::test_prefill[sha256] - AttributeError: 'S3FIFO' object has no attribute 'fake_free_list_head'
+FAILED tests/v1/core/test_prefix_caching.py::test_prefill[sha256_cbor] - AttributeError: 'S3FIFO' object has no attribute 'fake_free_list_head'
+FAILED tests/v1/core/test_prefix_caching.py::test_cache_hit_local_and_external - AttributeError: 'S3FIFO' object has no attribute 'fake_free_list_head'
+FAILED tests/v1/core/test_prefix_caching.py::test_cache_hit_local_and_external_three_groups - AttributeError: 'S3FIFO' object has no attribute 'fake_free_list_head'
+FAILED tests/v1/core/test_prefix_caching.py::test_cache_hit_local_and_external_three_groups_preempt_and_reallocate - AttributeError: 'S3FIFO' object has no attribute 'fake_free_list_head'
+FAILED tests/v1/core/test_prefix_caching.py::test_cache_hit_local_and_external_two_groups_preempt_and_reallocate - AttributeError: 'S3FIFO' object has no attribute 'fake_free_list_head'
+FAILED tests/v1/core/test_scheduler.py::test_async_scheduling_pp_allows_rescheduling_with_output_placeholders - pydantic_core._pydantic_core.ValidationError: 1 validation error for ParallelConfig
+FAILED tests/v1/core/test_scheduler.py::test_max_loras_counts_running_request_awaiting_output - pydantic_core._pydantic_core.ValidationError: 1 validation error for ParallelConfig
+FAILED tests/v1/core/test_scheduler.py::test_diffusion_read_deferral_keeps_a_longer_pp_wait - pydantic_core._pydantic_core.ValidationError: 1 validation error for ParallelConfig
+10 failed, 484 passed in 300.04s (0:05:00)

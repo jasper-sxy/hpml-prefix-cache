@@ -89,6 +89,7 @@ port of the policy here with the same name, and must make the same choice at eve
 |---|---|
 | `lru`, `lru_iface` | `lru` |
 | `df`, half-life H, queue protection on / off | `dfHq` / `dfH` (`lfuq` / `lfu` for H = inf) |
+| ... with `KV_EVICT_DF_INHERIT=1` | the same name + `i` (`df30qi`, `df30i`, `lfuqi`) |
 | `slru`, `KV_EVICT_SLRU_FRAC` = F | `slru{100F}` |
 | `s3fifo`, `KV_EVICT_S3FIFO_THRESHOLD` = T | `s3fifo` (T = 1), `s3fifoT` |
 

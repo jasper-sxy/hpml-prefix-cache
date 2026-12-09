@@ -1,0 +1,9 @@
+run                                   all     miss n%  same% part doc n%  same% full doc n%  same%  doc + q n%  same%
+lru_load_r12_rep0_20261121-103644   61.3%       42.6%  60.0%        1.0%  64.7%       36.1%  57.7%       20.4%  70.2%
+stable_r12_df30q_log_rep0_2026120   58.3%       33.7%  61.1%        2.1%  54.8%       40.9%  55.7%       23.3%  59.3%
+stable_r12_df30q_rep0_20261207-23   58.9%       33.7%  62.1%        2.0%  65.7%       40.9%  56.3%       23.4%  58.2%
+stable_r12_lru_log_rep0_20261207-   60.9%       42.5%  60.4%        1.0%  71.4%       36.1%  58.8%       20.4%  65.3%
+stable_r12_lru_rep0_20261207-2256   60.3%       42.6%  60.1%        1.0%  61.8%       36.1%  57.4%       20.4%  65.9%
+stable_r12_s3fifo_log_rep0_202612   62.1%       38.8%  62.2%        1.7%  44.3%       38.4%  59.0%       21.0%  68.9%
+stable_r12_slru75_log_rep0_202612   61.5%       37.3%  59.5%        2.0%  55.6%       39.3%  58.3%       21.4%  71.2%
+n% = share of the run's requests in the group; same% = identical 64 tokens to the reference

@@ -253,13 +253,22 @@ class DecayedFrequency(Policy):
 
     Comparing f * exp(-lam * (now - t_last)) across blocks is the same as
     comparing log f + lam * t_last, which does not change with time, so a
-    heap works. A parent is needed whenever its child is, so its count is
-    never lower: chain tails go first; ties go to the deeper block.
+    heap works. A parent is needed whenever its child is, so at admissions
+    it gets every bump its child gets; ties go to the deeper block.
+
+    The exception is a hash counted for the first time when it is registered
+    (decode blocks, and the last prompt block when the prompt is a multiple of
+    the block size): that bump comes later than its parent's, so the child can
+    outrank its parent, the parent goes first and the child is left as an
+    orphan that no lookup can reach (Phase 6.4). inherit=True (name suffix
+    "i") starts such a hash from its parent's time instead, with count 1, so a
+    child never outranks its parent and chains are evicted tail first.
     """
 
-    def __init__(self, half_life=None):
+    def __init__(self, half_life=None, inherit=False):
         self.lam = 0.0 if half_life is None else math.log(2) / half_life
-        self.name = "lfu" if half_life is None else f"df{half_life:g}"
+        self.inherit = inherit
+        self.name = ("lfu" if half_life is None else f"df{half_life:g}") + ("i" if inherit else "")
 
     def init(self, blocks):
         self.empty = collections.deque(blocks)
@@ -315,7 +324,11 @@ class DecayedFrequency(Policy):
     def on_register(self, b):
         h = self.sim.hash[b]
         if h not in self.f:  # e.g. decode blocks; prompt blocks were counted at admission
-            self._bump(h)
+            parent = getattr(self.sim, "cur_parent", None)
+            if self.inherit and parent in self.f:
+                self.f[h] = (1.0, self.f[parent][1])  # never above its parent
+            else:
+                self._bump(h)
 
 
 class LookaheadDF(DecayedFrequency):
@@ -338,8 +351,8 @@ class LookaheadDF(DecayedFrequency):
     """
 
     def __init__(self, half_life, lives, actions, ctx=None, mode="queue", horizon=0.0,
-                 k=1, coverage=1.0, seed=0):
-        super().__init__(half_life)
+                 k=1, coverage=1.0, seed=0, inherit=False):
+        super().__init__(half_life, inherit)
         self.mode, self.horizon = mode, horizon
         if mode == "queue":
             self.name = f"df{half_life:g}q"
@@ -468,9 +481,9 @@ class QueueDF(DecayedFrequency):
     A replay of a run made with that implementation must match it exactly.
     """
 
-    def __init__(self, half_life, lives):
-        super().__init__(half_life)
-        self.name = ("lfu" if half_life is None else f"df{half_life:g}") + "q"
+    def __init__(self, half_life, lives, inherit=False):
+        super().__init__(half_life, inherit)
+        self.name = ("lfu" if half_life is None else f"df{half_life:g}") + "q" + ("i" if inherit else "")
         self.lives = lives
 
     def init(self, blocks):
@@ -743,7 +756,7 @@ def has_arrivals(actions):
 def needs_align(name, actions=None):
     """Whether `name` needs sim/align.py's context. Queue protection (dfNNq,
     lfuq) does not when the log itself records arrivals (Phase 6 logs)."""
-    if re.fullmatch(r"(?:df\d+(?:\.\d+)?|lfu)q", name):
+    if re.fullmatch(r"(?:df\d+(?:\.\d+)?|lfu)qi?", name):
         return not has_arrivals(actions)
     return (name in NEEDS_ALIGN
             or re.fullmatch(r"df\d+(?:\.\d+)?h\d+(?:\.\d+)?k\d+(p\d+)?", name) is not None)
@@ -764,20 +777,24 @@ def make(name, lives=None, actions=None, ctx=None, **kw):
     m = re.fullmatch(r"slru(\d+)(g?)", name)
     if m:
         return SLRU(int(m.group(1)) / 100, ghost=bool(m.group(2)))
-    m = re.fullmatch(r"df(\d+(?:\.\d+)?)", name)
+    m = re.fullmatch(r"df(\d+(?:\.\d+)?)(i?)", name)
     if m:
-        return DecayedFrequency(float(m.group(1)))
-    if name == "lfuq":
+        return DecayedFrequency(float(m.group(1)), inherit=bool(m.group(2)))
+    if name == "lfui":
+        return DecayedFrequency(None, inherit=True)
+    m = re.fullmatch(r"lfuq(i?)", name)
+    if m:
         if not has_arrivals(actions):
-            raise ValueError("lfuq needs a log that records arrivals (Phase 6)")
-        return QueueDF(None, lives)
-    m = re.fullmatch(r"df(\d+(?:\.\d+)?)q", name)
+            raise ValueError(f"{name} needs a log that records arrivals (Phase 6)")
+        return QueueDF(None, lives, inherit=bool(m.group(1)))
+    m = re.fullmatch(r"df(\d+(?:\.\d+)?)q(i?)", name)
     if m and has_arrivals(actions):
-        return QueueDF(float(m.group(1)), lives)
+        return QueueDF(float(m.group(1)), lives, inherit=bool(m.group(2)))
     if m:
         if ctx is None:
             raise ValueError(f"{name} needs the alignment context (sim/align.py)")
-        return LookaheadDF(float(m.group(1)), lives, actions, ctx=ctx, mode="queue")
+        return LookaheadDF(float(m.group(1)), lives, actions, ctx=ctx, mode="queue",
+                           inherit=bool(m.group(2)))
     m = re.fullmatch(r"df(\d+(?:\.\d+)?)la(\d+(?:\.\d+)?)", name)
     if m:
         return LookaheadDF(float(m.group(1)), lives, actions, mode="horizon", horizon=float(m.group(2)))

@@ -1,0 +1,33 @@
+# Phase 6.6: first real comparison of the four policies under load (dev traces, 1 run each).
+# Each scenario at LRU's "near collapse" rate from Phase 3.3 (the first rate where LRU meets the
+# SLO for < 95% of requests), where a higher hit rate should turn into goodput; drift is the
+# guardrail (popularity changes at 150 s), 800 blocks the tight-memory case. Event log on for
+# every run (< 1% overhead): each run is replayed with its own policy (must be IDENTICAL), and
+# the LRU log gives the simulator's prediction for the other three at the same point.
+# 5 scenarios x 4 policies = 20 runs, about 2 hours 10 minutes.
+name: phase6_compare
+defaults:
+  model: Qwen/Qwen2.5-3B-Instruct
+  prefix_caching: true
+  event_log: true
+runs:
+  - {label: stable_r14_lru, num_gpu_blocks: 1600, policy: lru, trace: workload/traces/Qwen__Qwen2.5-3B-Instruct/L1024_a0.9_r14.0_T300_s0.jsonl}
+  - {label: stable_r14_slru75, num_gpu_blocks: 1600, policy: slru, env: {KV_EVICT_SLRU_FRAC: 0.75}, trace: workload/traces/Qwen__Qwen2.5-3B-Instruct/L1024_a0.9_r14.0_T300_s0.jsonl}
+  - {label: stable_r14_s3fifo, num_gpu_blocks: 1600, policy: s3fifo, env: {KV_EVICT_S3FIFO_THRESHOLD: 1}, trace: workload/traces/Qwen__Qwen2.5-3B-Instruct/L1024_a0.9_r14.0_T300_s0.jsonl}
+  - {label: stable_r14_df30qi, num_gpu_blocks: 1600, policy: df, env: {KV_EVICT_HALF_LIFE: 30, KV_EVICT_QUEUE_PROTECT: 1, KV_EVICT_DF_INHERIT: 1}, trace: workload/traces/Qwen__Qwen2.5-3B-Instruct/L1024_a0.9_r14.0_T300_s0.jsonl}
+  - {label: drift_r14_lru, num_gpu_blocks: 1600, policy: lru, trace: workload/traces/Qwen__Qwen2.5-3B-Instruct/L1024_a0.9_r14.0_T300_drift0.5_s0.jsonl}
+  - {label: drift_r14_slru75, num_gpu_blocks: 1600, policy: slru, env: {KV_EVICT_SLRU_FRAC: 0.75}, trace: workload/traces/Qwen__Qwen2.5-3B-Instruct/L1024_a0.9_r14.0_T300_drift0.5_s0.jsonl}
+  - {label: drift_r14_s3fifo, num_gpu_blocks: 1600, policy: s3fifo, env: {KV_EVICT_S3FIFO_THRESHOLD: 1}, trace: workload/traces/Qwen__Qwen2.5-3B-Instruct/L1024_a0.9_r14.0_T300_drift0.5_s0.jsonl}
+  - {label: drift_r14_df30qi, num_gpu_blocks: 1600, policy: df, env: {KV_EVICT_HALF_LIFE: 30, KV_EVICT_QUEUE_PROTECT: 1, KV_EVICT_DF_INHERIT: 1}, trace: workload/traces/Qwen__Qwen2.5-3B-Instruct/L1024_a0.9_r14.0_T300_drift0.5_s0.jsonl}
+  - {label: oneoff30_r10_lru, num_gpu_blocks: 1600, policy: lru, trace: workload/traces/Qwen__Qwen2.5-3B-Instruct/L1024_a0.9_r10.0_T300_oneoff0.3_s0.jsonl}
+  - {label: oneoff30_r10_slru75, num_gpu_blocks: 1600, policy: slru, env: {KV_EVICT_SLRU_FRAC: 0.75}, trace: workload/traces/Qwen__Qwen2.5-3B-Instruct/L1024_a0.9_r10.0_T300_oneoff0.3_s0.jsonl}
+  - {label: oneoff30_r10_s3fifo, num_gpu_blocks: 1600, policy: s3fifo, env: {KV_EVICT_S3FIFO_THRESHOLD: 1}, trace: workload/traces/Qwen__Qwen2.5-3B-Instruct/L1024_a0.9_r10.0_T300_oneoff0.3_s0.jsonl}
+  - {label: oneoff30_r10_df30qi, num_gpu_blocks: 1600, policy: df, env: {KV_EVICT_HALF_LIFE: 30, KV_EVICT_QUEUE_PROTECT: 1, KV_EVICT_DF_INHERIT: 1}, trace: workload/traces/Qwen__Qwen2.5-3B-Instruct/L1024_a0.9_r10.0_T300_oneoff0.3_s0.jsonl}
+  - {label: oneoff30_r12_lru, num_gpu_blocks: 1600, policy: lru, trace: workload/traces/Qwen__Qwen2.5-3B-Instruct/L1024_a0.9_r12.0_T300_oneoff0.3_s0.jsonl}
+  - {label: oneoff30_r12_slru75, num_gpu_blocks: 1600, policy: slru, env: {KV_EVICT_SLRU_FRAC: 0.75}, trace: workload/traces/Qwen__Qwen2.5-3B-Instruct/L1024_a0.9_r12.0_T300_oneoff0.3_s0.jsonl}
+  - {label: oneoff30_r12_s3fifo, num_gpu_blocks: 1600, policy: s3fifo, env: {KV_EVICT_S3FIFO_THRESHOLD: 1}, trace: workload/traces/Qwen__Qwen2.5-3B-Instruct/L1024_a0.9_r12.0_T300_oneoff0.3_s0.jsonl}
+  - {label: oneoff30_r12_df30qi, num_gpu_blocks: 1600, policy: df, env: {KV_EVICT_HALF_LIFE: 30, KV_EVICT_QUEUE_PROTECT: 1, KV_EVICT_DF_INHERIT: 1}, trace: workload/traces/Qwen__Qwen2.5-3B-Instruct/L1024_a0.9_r12.0_T300_oneoff0.3_s0.jsonl}
+  - {label: b800_stable_r8_lru, num_gpu_blocks: 800, policy: lru, trace: workload/traces/Qwen__Qwen2.5-3B-Instruct/L1024_a0.9_r8.0_T300_s0.jsonl}
+  - {label: b800_stable_r8_slru75, num_gpu_blocks: 800, policy: slru, env: {KV_EVICT_SLRU_FRAC: 0.75}, trace: workload/traces/Qwen__Qwen2.5-3B-Instruct/L1024_a0.9_r8.0_T300_s0.jsonl}
+  - {label: b800_stable_r8_s3fifo, num_gpu_blocks: 800, policy: s3fifo, env: {KV_EVICT_S3FIFO_THRESHOLD: 1}, trace: workload/traces/Qwen__Qwen2.5-3B-Instruct/L1024_a0.9_r8.0_T300_s0.jsonl}
+  - {label: b800_stable_r8_df30qi, num_gpu_blocks: 800, policy: df, env: {KV_EVICT_HALF_LIFE: 30, KV_EVICT_QUEUE_PROTECT: 1, KV_EVICT_DF_INHERIT: 1}, trace: workload/traces/Qwen__Qwen2.5-3B-Instruct/L1024_a0.9_r8.0_T300_s0.jsonl}

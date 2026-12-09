@@ -311,3 +311,18 @@ def test_v2_log_release_without_free_lines(tmp_path):
     s = sim.run(lives, actions, times)
     assert s["lives_hit_differs"] == 0
     assert sim.ref[1] == 0  # block 1 was released by both
+
+
+def test_df_inherit_starts_a_new_hash_at_its_parents_time():
+    p = policies.make("df30i")
+    assert p.name == "df30i" and p.inherit
+    assert policies.make("df30").name == "df30" and not policies.make("df30").inherit
+    assert policies.needs_align("df30qi", [(0, "arrive", 0, None)]) is False
+    sim = Simulator(4, p)
+    sim.t = 100.0
+    p.f["a"] = (2.0, 50.0)
+    sim._register(1, "b", 1, parent="a")
+    assert p.f["b"] == (1.0, 50.0)       # count 1 at the parent's time
+    assert p._key("b") < p._key("a")
+    sim._register(2, "c", 0, parent=None)
+    assert p.f["c"] == (1.0, 100.0)      # no parent: counted now

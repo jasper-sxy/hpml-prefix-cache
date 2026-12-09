@@ -70,10 +70,11 @@ class Simulator:
         self.policy.on_alloc(b)
         return b
 
-    def _register(self, b, h, pos):
+    def _register(self, b, h, pos, parent=None):
         self.hash[b] = h
         self.pos[b] = pos
         self.table.setdefault(h, {})[b] = None
+        self.cur_parent = parent  # hash of the previous block in the chain (None for the first)
         self.policy.on_register(b)
 
     def _touch(self, b):
@@ -91,6 +92,7 @@ class Simulator:
         blocks = [None] * len(lives)    # per life: its blocks in token order
         unhashed = [None] * len(lives)  # per life: extra blocks still without a hash
         pending = [None] * len(lives)   # per life (v2 logs): prompt pos -> block awaiting its hash
+        outs = [None] * len(lives)      # per life: output block pos -> hash (parents of later ones)
         k_sim = [0] * len(lives)
         st = self.stats
         for seq, kind, li, arg in actions:
@@ -111,10 +113,11 @@ class Simulator:
                 # computed at admission
                 for pos in range(k, life.log_hit_blocks):
                     b = self._alloc()
-                    self._register(b, life.chain[pos], pos)
+                    self._register(b, life.chain[pos], pos, life.chain[pos - 1] if pos else None)
                     mine.append(b)
                     st["extra_prompt_blocks"] += 1
                 blocks[li], unhashed[li], pending[li], k_sim[li] = mine, [], {}, k
+                outs[li] = {}
                 self.cur_life = li
                 self.policy.on_admit(life.chain, k, kmax)
                 if not life.preempted:
@@ -135,18 +138,22 @@ class Simulator:
                 cs = life.reg_seq.get(arg)
                 if times is not None and cs is not None:
                     self.t = times[cs]  # vLLM registers it at its C line
-                self._register(b, life.chain[arg], arg)
+                self._register(b, life.chain[arg], arg, life.chain[arg - 1] if arg else None)
             elif kind == "preg":
                 b = pending[li].pop(arg, None)
                 if b is not None:  # None: it was a hit here
-                    self._register(b, life.chain[arg], arg)
+                    self._register(b, life.chain[arg], arg, life.chain[arg - 1] if arg else None)
             elif kind == "extra":
                 b = self._alloc()
                 blocks[li].append(b)
                 unhashed[li].append(b)
             elif kind == "output":
                 if unhashed[li]:
-                    self._register(unhashed[li].pop(0), *arg)
+                    h, pos = arg
+                    parent = (life.chain[pos - 1] if 0 < pos <= len(life.chain)
+                              else outs[li].get(pos - 1))
+                    self._register(unhashed[li].pop(0), h, pos, parent)
+                    outs[li][pos] = h
                 else:
                     st["output_without_block"] += 1
             elif kind == "arrive":

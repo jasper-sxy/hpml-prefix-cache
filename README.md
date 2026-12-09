@@ -1,8 +1,9 @@
 # Workload-Aware Prefix KV-Cache Management (COMS 6998 HPML, Fall 2026)
 
 We study prefix-cache eviction in vLLM under a fixed KV-cache budget, and test whether a
-workload-aware policy (reuse history + recency, optionally weighted by prefill cost)
-improves goodput over vLLM's native LRU eviction.
+workload-aware policy improves goodput over vLLM's native LRU eviction. Our policy, built into
+our vLLM fork, ranks cached blocks by a decayed count of how often requests ask for them (30 s
+half-life), and keeps the blocks that waiting requests need until last.
 
 ## Status
 - [x] Phase 1: vLLM running with a capped KV cache; prefix-cache smoke test passed
@@ -15,7 +16,9 @@ improves goodput over vLLM's native LRU eviction.
 - [x] Phase 5: offline simulator (reproduces vLLM's LRU exactly), 14 policies on 12 logs;
       chosen: decayed frequency, 30 s half-life; gap analysis (popularity vs timing) and
       application hints (+~1 point, optional)
-- [ ] Phase 6: implement the policy in vLLM, tests, overhead measurement
+- [x] Phase 6: pluggable eviction in our vLLM fork (`KV_EVICT_POLICY`): our method and two
+      baselines (segmented LRU, S3-FIFO); every GPU run matches the simulator block by block;
+      vLLM tests, answer quality and CPU cost checked; first comparison under load
 - [ ] Phase 7: held-out experiments and cross-model validation
 - [ ] Phase 8: analysis, demo, report
 
@@ -65,6 +68,20 @@ Roll back to the plain release with
 `pip install --force-reinstall --no-deps /path/to/wheels/vllm-0.33.0-*.whl`.
 The experiment runner records the fork commit (with `-dirty` for uncommitted changes) and the model
 revision in each run's `experiment.json`.
+
+The fork chooses the eviction policy of the GPU prefix cache from environment variables read
+when the server starts (an experiment config sets them with `policy:` and `env:`):
+
+| `KV_EVICT_POLICY` | Policy | Parameters (defaults) |
+|---|---|---|
+| unset or `lru` | vLLM's own LRU, code path unchanged | |
+| `df` | **ours**: decayed frequency + waiting-queue protection | `KV_EVICT_HALF_LIFE` (30 s; `inf` = LFU), `KV_EVICT_QUEUE_PROTECT` (1), `KV_EVICT_DF_INHERIT` (1) |
+| `slru` | segmented LRU (our midterm design) | `KV_EVICT_SLRU_FRAC` (0.75) |
+| `s3fifo` | S3-FIFO (Yang et al., SOSP'23), adapted to a free-block pool | `KV_EVICT_S3FIFO_THRESHOLD` (1) |
+| `lru_iface` | LRU rewritten on the policy interface (tests only) | |
+
+`KV_EVENT_LOG=<path>` additionally writes the block event log (Phase 4, format v2 since Phase 6).
+Design and hook points: [`docs/vllm_eviction_notes.md`](docs/vllm_eviction_notes.md).
 
 ## Pipeline
 ```
@@ -249,7 +266,9 @@ off, one request at a time. `client/replay.py` now records every run's generated
 - QA accuracy is unchanged in every condition: the wording changes, the answers do not.
 - Phase 6 criteria for the new policy, on the same traces: identical share not below LRU's (61%,
   about +-1 point), no more early divergences, SQuAD accuracy about 78%; unit tests of the block
-  pool remain the main correctness check.
+  pool remain the main correctness check. Outcome in Phase 6: early divergences and SQuAD
+  accuracy met; the identical share is 58-59% for our policy, which one request at a time gives
+  exactly LRU's outputs: it hits more often, and a hit itself changes some outputs.
 
 ### Phase 4: block event log
 How vLLM evicts prefix-cache blocks is written up in
@@ -380,6 +399,79 @@ were waiting at any moment and which popularity phase was active.
   if time allows; similar advance-knowledge ideas exist for agent workflows (KVFlow,
   Continuum), where lead times are longer.
 
+### Phase 6: the policies in vLLM
+The eviction order of vLLM's free blocks is now a plug-in (`vllm/v1/core/evict_policy.py` in the
+fork, 750 lines; 625 lines of tests). Without `KV_EVICT_POLICY` vLLM runs its own code unchanged. Each
+plug-in is a line-by-line port of the simulator policy of the same name, and receives the events
+the simulator sees: a hit, a block reused, a block registered, a request arriving, admitted and
+released. Dev traces, 1600 blocks, one run per point.
+
+Our method, as implemented (`KV_EVICT_POLICY=df`):
+- **Decayed frequency** (LRFU): each prompt block a request could hit adds 1 to the count of its
+  hash, hit or not; counts halve every 30 s and survive the block's eviction. The free block with
+  the lowest count goes first.
+- **Waiting-queue protection**: from arrival until admission, the blocks a waiting request will
+  need are evicted only after all others.
+- **Children never outrank their parents**: a hash first counted when it is registered (decode
+  blocks) starts from its parent's time. Without this, a preempted request's decode block could
+  outlive the block before it and become unreachable (found by vLLM's own preemption test); the
+  rule changes hit rates by at most 0.1 points on 16 logs but removes that case.
+
+Correctness:
+- **Block by block**: every GPU run with the event log on (26 runs, four policies, up to
+  overload with preemptions) was replayed in the simulator with the run's own policy, and every
+  admission got the same hits ([`sim/parity.py`](sim/parity.py)). The same holds on CPU for random
+  workloads with chunked prefill and preemption ([`sim/vllm_parity.py`](sim/vllm_parity.py)).
+  Making this exact needed log v2 (arrivals, admissions, releases), registering prompt blocks in
+  vLLM's order (it matters for S3-FIFO's ghost list), and, for a request preempted in the middle
+  of a chunked prefill, taking the missing hashes from its other lives.
+- **vLLM's tests**: after every step, no prefix-caching, KV-utility or scheduler test that passed
+  before fails (last run: 680 passed, the same 3 environment failures as before any change).
+  With a non-LRU policy selected, the extra failures are tests that read LRU's internal linked
+  list (6) or assert LRU's eviction order (1); 4 preemption tests that failed with our first
+  version led to the "children never outrank their parents" rule.
+- **Answers**: SQuAD accuracy is 77.5-78% with every policy (78% with caching off). One request
+  at a time, LRU and ours produce identical outputs; reusing cached KV (with any policy) changes
+  the exact 64 tokens of about a third of the requests that hit, against recomputing everything,
+  so a policy with more hits matches a caching-off reference token for token slightly less
+  often (58-62% under load; `results/tables/phase6/correctness_check.txt`, `final_check.txt`).
+- **CPU cost** in the KV cache manager per engine step ([`profiling/policy_overhead.py`](profiling/policy_overhead.py),
+  real 12 req/s trace): LRU 117 us, segmented LRU +8 us, S3-FIFO +16 us, ours +67 us (p99
+  1.1 ms), against about 9 ms of CPU slack per step (Phase 3.4): under 1%.
+
+Stable trace, 12 requests/s (below the knee, event log on, Phase 6.3; ours without the inherit
+rule, which gives 64.5%, TTFT p50 99.5 ms and TPOT p50 16.2 ms in its own run):
+
+| | LRU | segmented LRU 75% | S3-FIFO | ours |
+|---|---|---|---|---|
+| token hit rate | 56.4% | 61.1% | 59.5% | 64.5% |
+| simulator's prediction from the LRU log | | 60.5% | 59.3% | 63.9% |
+| TTFT p50 / p99 (ms) | 110 / 375 | 106 / 389 | 107 / 420 | 101 / 372 |
+| TPOT p50 (ms) | 18.2 | 17.1 | 17.4 | 16.4 |
+
+At 12 requests/s about 98% of requests meet the SLO with every policy, so goodput (11.6
+requests/s) cannot differ. Each scenario was therefore also run at LRU's "near collapse" rate
+from Phase 3.3 (`configs/phase6_compare.yaml`, [`eval/compare_policies.py`](eval/compare_policies.py)):
+
+![Four policies under load](results/figures/phase6/compare.png)
+
+| Scenario | hit rate LRU -> ours | goodput LRU -> ours (req/s) | segmented LRU | S3-FIFO |
+|---|---|---|---|---|
+| stable, 14 req/s | 56.7% -> 62.4% | 12.65 -> 12.77 (+0.9%) | +0.7% | -1.2% |
+| drift, 14 req/s | 56.6% -> 61.7% | 12.54 -> 12.76 (+1.8%) | +0.7% | +0.3% |
+| 30% one-off, 10 req/s | 31.7% -> 39.3% | 8.94 -> 9.23 (+3.3%) | +2.8% | +1.7% |
+| 30% one-off, 12 req/s | 31.7% -> 34.5% | 5.93 -> 6.75 (+13.7%) | +10.6% | -1.1% |
+| 800 blocks, stable, 8 req/s | 38.9% -> 45.2% | 6.97 -> 7.09 (+1.7%) | +0.9% | -0.1% |
+
+- Ours has the highest hit rate and goodput in all five scenarios, including drift (the
+  guardrail for a frequency-based policy). S3-FIFO is below LRU in three of five.
+- The simulator's prediction from the LRU log at the same point is within 0.8 points of every
+  measured hit rate: the Phase 5 ranking holds on the GPU.
+- At a fixed request rate, a higher hit rate turns into little goodput (+0.9 to +3.3%): goodput cannot
+  exceed the offered rate, and near the knee misses come from queueing. The gap opens in
+  overload (+13.7%). Phase 7 therefore compares **peak goodput** over a sweep of request rates,
+  on held-out test traces with three repetitions.
+
 ## Repository layout
 | Path | Content | Phase |
 |---|---|---|
@@ -387,11 +479,11 @@ were waiting at any moment and which popularity phase was active.
 | `workload/` | document pool, question templates, trace generator | 2 |
 | `client/` | replay client, metrics, timeline plot, experiment runner, W&B uploader | 2 |
 | `configs/` | experiment configs (YAML) | 2+ |
-| `profiling/` | profiling scripts and results ([README](profiling/README.md)) | 3 |
+| `profiling/` | profiling scripts and results ([README](profiling/README.md)); CPU cost of the policies | 3, 6 |
 | `docs/` | notes for the team (how vLLM evicts prefix-cache blocks) | 4 |
 | `eventlog/` | block event log analysis and overhead check ([README](eventlog/README.md)) | 4 |
-| `eval/` | correctness and quality checks | 3, 7 |
-| `sim/` | offline eviction simulator, policies, sweep and figures ([README](sim/README.md)) | 5 |
+| `eval/` | correctness and quality checks; policy comparison table and figure | 3, 6, 7 |
+| `sim/` | offline eviction simulator, policies, sweep and figures; replay checks against vLLM ([README](sim/README.md)) | 5, 6 |
 | `results/` | summary tables and figures (raw runs are not in git) | 3+ |
 | `third_party/vllm/` | our vLLM fork (submodule, branch `prefix-evict` from v0.33.0), installed editable | 4, 6 |
 

@@ -12,6 +12,7 @@ Usage:
   python workload/make_trace.py --drift-every 60                 # re-rank every 60 s
   python workload/make_trace.py --burst-at 0.5 --burst-size 20   # one-off burst halfway
   python workload/make_trace.py --oneoff-frac 0.3                # 30% of requests are one-off
+  python workload/make_trace.py --split test --seed 1            # held-out documents (Phase 7)
 """
 import argparse
 import json
@@ -114,6 +115,8 @@ def main():
         name += f"_burst{a.burst_at}x{n_burst}"
     if a.oneoff_frac > 0:
         name += f"_oneoff{a.oneoff_frac}"
+    if a.split != "dev":  # dev trace names stay as they were (Phases 2-6)
+        name += f"_{a.split}"
     name += f"_s{a.seed}"
     out_dir = os.path.join(a.out_dir, slug)
     os.makedirs(out_dir, exist_ok=True)

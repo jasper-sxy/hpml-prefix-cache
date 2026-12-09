@@ -8,6 +8,11 @@ hits must be identical for every admission.
 
     PYTHONPATH=<fork> python vllm_parity.py <sim dir> <policy> <half_life> <queue 0|1> <sim name>
         [seed] [KEY=VALUE ...]      (extra environment, e.g. KV_EVICT_SLRU_FRAC=0.75)
+
+PARITY_CHUNK=N prefills at most N tokens per request per step (chunked prefill, as vLLM does
+under load), and PARITY_PREEMPT=P preempts a random running request with probability P per
+step, often in the middle of its prefill (Phase 6.6: that leaves lives whose prompt chain is
+only partly known in the log).
 """
 import os
 import random
@@ -48,6 +53,8 @@ print("policy:", None if pol is None else pol.describe())
 rng = random.Random(seed)
 docs = [[rng.randrange(1, 5000) for _ in range(rng.randint(1, 6) * BS)] for _ in range(14)]
 weights = [1 / (i + 1) ** 0.9 for i in range(len(docs))]
+CHUNK = int(os.environ.get("PARITY_CHUNK", "0"))
+PREEMPT = float(os.environ.get("PARITY_PREEMPT", "0"))
 waiting, running, rid = [], [], 0
 for step in range(4000):
     clock[0] += rng.expovariate(1 / 0.05)
@@ -63,15 +70,30 @@ for step in range(4000):
     while waiting and len(running) < 6:
         req = waiting[0]
         comp, n, _ = m.get_computed_blocks(req)
-        if m.allocate_slots(req, req.num_tokens - n, n, comp) is None:
+        new = req.num_tokens - n if not CHUNK else min(CHUNK, req.num_tokens - n)
+        if m.allocate_slots(req, new, n, comp) is None:
             break
         m.record_prefix_cache_stats(req, n)
         waiting.pop(0)
         req.status = RequestStatus.RUNNING
-        req.num_computed_tokens = req.num_tokens
+        req.num_computed_tokens = n + new
         running.append(req)
-    # decode or finish
+    # preemption (vLLM frees all blocks and puts the request back at the head)
+    if running and PREEMPT and rng.random() < PREEMPT:
+        req = rng.choice(running)
+        running.remove(req)
+        m.free(req)
+        req.status = RequestStatus.PREEMPTED
+        req.num_computed_tokens = 0
+        req.num_preemptions += 1
+        waiting.insert(0, req)
+    # continue prefill, decode, or finish
     for req in list(running):
+        if req.num_computed_tokens < req.num_tokens:  # chunked prefill
+            new = min(CHUNK, req.num_tokens - req.num_computed_tokens)
+            if m.allocate_slots(req, new) is not None:
+                req.num_computed_tokens += new
+            continue
         r = rng.random()
         if r < 0.25:
             running.remove(req)

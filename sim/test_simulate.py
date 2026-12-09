@@ -326,3 +326,38 @@ def test_df_inherit_starts_a_new_hash_at_its_parents_time():
     assert p._key("b") < p._key("a")
     sim._register(2, "c", 0, parent=None)
     assert p.f["c"] == (1.0, 100.0)      # no parent: counted now
+
+
+def test_life_preempted_mid_prefill_gets_its_chain_from_a_later_life(tmp_path):
+    # r1 (2 full prompt blocks + 1 token) is preempted after its first chunk (block a0 only),
+    # then readmitted: it hits a0 and computes a1. vLLM looked up and counted the full chain
+    # in both lives, so the first life's chain must be [a0, a1] too.
+    lines = ["# kv_event_log v2\n", "t\tev\treq\tblk\tpos\thash\textra\n"]
+
+    def e(ev, req, blk=-1, pos=-1, h="-", extra=""):
+        lines.append(f"{len(lines)}.0\t{ev}\t{req}\t{blk}\t{pos}\t{h}\t{extra}\n")
+
+    e("W", "r1", extra="33")
+    e("D", "r1", extra="33,0")
+    e("A", "r1", 1)
+    e("C", "r1", 1, 0, "a0")
+    e("Q", "r1", extra="33,0,0")
+    e("X", "r1")
+    e("F", "r1", 1, 0, "a0", "tail")
+    e("D", "r1", extra="33,16")
+    e("H", "r1", 1, 0, "a0", "free")
+    e("A", "r1", 2)
+    e("A", "r1", 3)
+    e("C", "r1", 2, 1, "a1")
+    e("Q", "r1", extra="33,16,1")
+    e("X", "r1")
+    e("F", "r1", 3, -1, "-", "head")
+    e("F", "r1", 2, 1, "a1", "tail")
+    e("F", "r1", 1, 0, "a0", "tail")
+    path = tmp_path / "kv_events.tsv"
+    path.write_text("".join(lines))
+    lives, actions, problems, times = logtrace.load(path, with_times=True)
+    assert [l.chain for l in lives] == [["a0", "a1"], ["a0", "a1"]]
+    assert problems == {"chain_filled_from_other_lives": 1}
+    s = Simulator(5, policies.LRU()).run(lives, actions, times)
+    assert s["lives_hit_differs"] == 0

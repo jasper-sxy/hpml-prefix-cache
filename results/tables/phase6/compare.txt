@@ -10,8 +10,8 @@
 === drift_r14
   policy          hit    sim  goodput  vs LRU     SLO  TTFT p50  TTFT p99  TPOT p50  TPOT p99     replay
   LRU           0.566  0.566   12.537           0.903     121.8     809.5     22.22     33.38  IDENTICAL
-  SLRU 75%      0.592  0.592   12.622   +0.7%   0.909     118.7     771.9     20.99     33.11  DIFFERENT
-  S3-FIFO       0.582  0.580   12.577   +0.3%   0.906     117.7     801.0     21.11     33.37  DIFFERENT
+  SLRU 75%      0.592  0.592   12.622   +0.7%   0.909     118.7     771.9     20.99     33.11  IDENTICAL
+  S3-FIFO       0.582  0.580   12.577   +0.3%   0.906     117.7     801.0     21.11     33.37  IDENTICAL
   ours          0.617  0.615   12.759   +1.8%   0.919     116.5     801.0     20.12     32.92  IDENTICAL
   (simulator on the LRU log: Belady upper bound 0.674)
 
@@ -25,26 +25,20 @@
 
 === oneoff30_r12
   policy          hit    sim  goodput  vs LRU     SLO  TTFT p50  TTFT p99  TPOT p50  TPOT p99     replay
-  LRU           0.317  0.317    5.934           0.492     294.9    2043.4     31.08     35.47  DIFFERENT
-  SLRU 75%      0.332  0.330    6.561  +10.6%   0.544     255.9    1906.5     30.46     35.28  DIFFERENT
-  S3-FIFO       0.323  0.323    5.871   -1.1%   0.487     308.8    2068.4     30.91     35.40  IDENTICAL
+  LRU           0.317  0.317    5.934           0.492     294.9    2043.4     31.08     35.47  IDENTICAL
+  SLRU 75%      0.332  0.330    6.561  +10.6%   0.544     255.9    1906.5     30.46     35.28  IDENTICAL
+  S3-FIFO       0.323  0.322    5.871   -1.1%   0.487     308.8    2068.4     30.91     35.40  IDENTICAL
   ours          0.345  0.343    6.745  +13.7%   0.560     242.2    1834.1     30.47     35.55  IDENTICAL
   (simulator on the LRU log: Belady upper bound 0.355)
 
 === stable_r14
   policy          hit    sim  goodput  vs LRU     SLO  TTFT p50  TTFT p99  TPOT p50  TPOT p99     replay
   LRU           0.567  0.567   12.653           0.912     121.9     801.7     22.10     33.16  IDENTICAL
-  SLRU 75%      0.594  0.593   12.745   +0.7%   0.918     118.6     747.0     20.90     33.06  DIFFERENT
+  SLRU 75%      0.594  0.593   12.745   +0.7%   0.918     118.6     747.0     20.90     33.06  IDENTICAL
   S3-FIFO       0.581  0.581   12.504   -1.2%   0.901     122.0     797.3     21.45     33.29  IDENTICAL
-  ours          0.624  0.620   12.766   +0.9%   0.919     115.7     759.9     19.77     33.16  DIFFERENT
+  ours          0.624  0.620   12.766   +0.9%   0.919     115.7     759.9     19.77     33.16  IDENTICAL
   (simulator on the LRU log: Belady upper bound 0.676)
 
-replay with each run's own policy: 14/20 IDENTICAL
-  drift_r14_s3fifo_rep0_20261209-133916: policy s3fifo -> sim s3fifo, hit rate sim 0.5822 real 0.582, lives 4227, differ 4, trace problems {'incomplete_chain': 1}  ->  DIFFERENT
-  drift_r14_slru75_rep0_20261209-133309: policy slru -> sim slru75, hit rate sim 0.5923 real 0.5923, lives 4222, differ 3, trace problems {'incomplete_chain': 2}  ->  DIFFERENT
-  oneoff30_r12_lru_rep0_20261209-141611: policy lru -> sim lru, hit rate sim 0.3174 real 0.3174, lives 3691, differ 2, trace problems {'incomplete_chain': 2}  ->  DIFFERENT
-  oneoff30_r12_slru75_rep0_20261209-142313: policy slru -> sim slru75, hit rate sim 0.3318 real 0.3317, lives 3691, differ 3, trace problems {'incomplete_chain': 2}  ->  DIFFERENT
-  stable_r14_df30qi_rep0_20261209-132032: policy df -> sim df30qi, hit rate sim 0.6242 real 0.6239, lives 4218, differ 3, trace problems {'incomplete_chain': 1}  ->  DIFFERENT
-  stable_r14_slru75_rep0_20261209-130745: policy slru -> sim slru75, hit rate sim 0.5944 real 0.5944, lives 4220, differ 2, trace problems {'incomplete_chain': 1}  ->  DIFFERENT
+replay with each run's own policy: 20/20 IDENTICAL
 
 hit = token hit rate (server); sim = simulator's prediction from the LRU log at the same point; goodput = requests/s meeting the SLO (TTFT <= 300 ms, TPOT <= 35 ms)

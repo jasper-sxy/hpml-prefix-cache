@@ -99,6 +99,15 @@ def load(path, block_size=16, with_times=False):
         if cur:
             problems["life_without_free"] += 1  # still running when the log ended
             groups.append(cur)
+        # Hashes this request's lives saw at each position (H and C lines). A life preempted in
+        # the middle of its prefill (chunked prefill under load) never computed the rest of its
+        # prompt, but vLLM looked it up and counted it with the full chain of hashes: take the
+        # missing ones from the request's other lives.
+        known = {}
+        for g in groups:
+            for _, ev, pos, h, _ in g:
+                if ev in ("H", "C") and pos >= 0:
+                    known.setdefault(pos, h)
         for g in groups:
             q = [e for e in g if e[1] == "Q"]
             if len(q) != 1:
@@ -123,8 +132,11 @@ def load(path, block_size=16, with_times=False):
                 elif ev == "A":
                     a_seqs.append(seq)
             if None in chain:
+                problems["chain_filled_from_other_lives"] += 1
+                chain = [known.get(i) if h is None else h for i, h in enumerate(chain)]
+            if None in chain:  # never computed in any life: keep the known prefix
                 problems["incomplete_chain"] += 1
-                continue
+                chain = chain[:chain.index(None)]
             if n_h * block_size != hit:
                 problems["hit_count_mismatch"] += 1
             li = len(lives)

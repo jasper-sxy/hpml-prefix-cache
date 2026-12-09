@@ -1,0 +1,4 @@
+lru hl=30 q=1 vs sim lru: lives 3379, hit rate 0.5539 vs real 0.5539, evictions 5971, differ 0, problems {'chain_filled_from_other_lives': 20} -> IDENTICAL
+df hl=30 q=1 vs sim df30qi: lives 3332, hit rate 0.5667 vs real 0.5667, evictions 5764, differ 0, problems {'chain_filled_from_other_lives': 15, 'incomplete_chain': 1} protected victims vllm=2 sim=2 -> IDENTICAL
+slru hl=30 q=1 vs sim slru75: lives 3378, hit rate 0.6265 vs real 0.6265, evictions 4850, differ 0, problems {'chain_filled_from_other_lives': 17} -> IDENTICAL
+s3fifo hl=30 q=1 vs sim s3fifo: lives 3360, hit rate 0.6187 vs real 0.6187, evictions 4980, differ 0, problems {'chain_filled_from_other_lives': 13} -> IDENTICAL

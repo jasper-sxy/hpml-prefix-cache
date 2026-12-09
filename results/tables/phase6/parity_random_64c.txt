@@ -1,0 +1,7 @@
+df hl=30 q=1 vs sim df30qi: lives 3176, hit rate 0.5636 vs real 0.5636, evictions 5821, differ 0, problems {} protected victims vllm=2 sim=2 -> IDENTICAL
+df hl=30 q=1 KV_EVICT_DF_INHERIT=0 vs sim df30q: lives 3176, hit rate 0.5636 vs real 0.5636, evictions 5821, differ 0, problems {} protected victims vllm=2 sim=2 -> IDENTICAL
+df hl=30 q=0 vs sim df30i: lives 3176, hit rate 0.5602 vs real 0.5602, evictions 5874, differ 0, problems {} protected victims vllm=0 sim=None -> IDENTICAL
+df hl=inf q=1 vs sim lfuqi: lives 3275, hit rate 0.5181 vs real 0.5181, evictions 6053, differ 0, problems {} protected victims vllm=4 sim=4 -> IDENTICAL
+lru hl=30 q=1 vs sim lru: lives 3176, hit rate 0.5582 vs real 0.5582, evictions 5906, differ 0, problems {} -> IDENTICAL
+slru hl=30 q=1 vs sim slru75: lives 3176, hit rate 0.6403 vs real 0.6403, evictions 4614, differ 0, problems {} -> IDENTICAL
+s3fifo hl=30 q=1 vs sim s3fifo: lives 3176, hit rate 0.6266 vs real 0.6266, evictions 4830, differ 0, problems {} -> IDENTICAL

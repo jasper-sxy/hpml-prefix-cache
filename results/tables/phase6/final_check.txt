@@ -1,0 +1,27 @@
+== policy line
+  KV eviction policy: df half_life=30s queue_protect=1 inherit=1
+
+== event log against /metrics, and replay with the simulator's df30qi (must be IDENTICAL)
+  checks: ALL PASS  {'queries_match_metrics': True, 'hits_match_metrics': True, 'per_request_hits_match': True, 'evictions_match_registrations': True}
+    log vs /metrics: queries 3704255 vs 3704255.0, hits 2393728 vs 2393728.0
+  stable_r12_df30qi_log_rep0_20261209-100900: policy df -> sim df30qi, hit rate sim 0.6462 real 0.6462, lives 3559, differ 0, trace problems {}  ->  IDENTICAL
+
+== final method on the GPU (stable trace, 1600 blocks, 12 req/s, log off)
+                   hit rate  goodput     SLO  TTFT p50  TTFT p99  TPOT p50  TPOT p99
+  LRU (6.2)          0.5636   11.582  0.9797     108.0     375.6     18.20     30.72
+  df30q (6.2)        0.6454   11.629  0.9837     100.2     364.0     16.29     29.17
+  df30qi (final)     0.6451   11.636  0.9842      99.5     357.5     16.20     28.94
+
+== one request at a time: outputs identical to the caching-off reference
+   (ref_off_seq_b = a second caching-off run: how deterministic the GPU is by itself)
+run                                compared   same% hit same% miss same% 1st diff p50 diff<8 tok  prompts w/ >1 output
+ref_off_seq_b_rep0_20261121-10085       400   100.0         -      100.0          nan       0.0%                 0/400
+lru_seq_rep0_20261121-101951            400    71.2      64.1      100.0           29       9.6%                 0/400
+seq_lru_rep0_20261209-094036            400    71.2      64.1      100.0           29       9.6%                 0/400
+seq_df30qi_rep0_20261209-095157         400    71.2      64.1      100.0           29       9.6%                 0/400
+same% = identical 64-token output; 1st diff = position of the first differing token among mismatches; last column = prompts that produced different outputs within the run
+
+run                                   all     miss n%  same% part doc n%  same% full doc n%  same%  doc + q n%  same%
+seq_lru_rep0_20261209-094036        71.2%       20.0% 100.0%        0.0%      -       80.0%  64.1%        0.0%      -
+seq_df30qi_rep0_20261209-095157     71.2%       20.0% 100.0%        0.0%      -       80.0%  64.1%        0.0%      -
+n% = share of the run's requests in the group; same% = identical 64 tokens to the reference

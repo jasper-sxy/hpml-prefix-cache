@@ -19,8 +19,23 @@ import policies  # noqa: E402
 from simulate import Simulator, run_blocks  # noqa: E402
 
 
-def sim_name(config):
-    """Simulator policy name for a run's config (policy + env)."""
+def logged_policy(run_dir):
+    """The policy line vLLM printed at start-up ("KV eviction policy: ..."), or None."""
+    try:
+        with open(os.path.join(run_dir, "server.log"), errors="replace") as f:
+            for line in f:
+                i = line.find("KV eviction policy: ")
+                if i >= 0:
+                    return line[i + len("KV eviction policy: "):].strip()
+    except OSError:
+        pass
+    return None
+
+
+def sim_name(config, logged=None):
+    """Simulator policy name for a run's config (policy + env). For df, whether the
+    inherit rule was on comes from the policy line vLLM logged when there is one: it is on by
+    default since Phase 6.4b, and forks before that had no such rule (no "inherit=" printed)."""
     pol = str(config.get("policy", "lru"))
     env = {k: str(v) for k, v in (config.get("env") or {}).items()}
     if pol in ("lru", "lru_iface"):
@@ -33,15 +48,19 @@ def sim_name(config):
     if pol == "df":
         hl = float(env.get("KV_EVICT_HALF_LIFE", "30") or 30)
         q = env.get("KV_EVICT_QUEUE_PROTECT", "1").strip().lower() not in ("0", "false", "no", "off")
+        if logged is not None:
+            inherit = "inherit=1" in logged
+        else:
+            inherit = env.get("KV_EVICT_DF_INHERIT", "1").strip().lower() not in ("0", "false", "no", "off")
         base = "lfu" if math.isinf(hl) else f"df{hl:g}"
-        return base + ("q" if q else "")
+        return base + ("q" if q else "") + ("i" if inherit else "")
     raise ValueError(f"no simulator twin for policy {pol!r}")
 
 
 def check(run_dir):
     with open(os.path.join(run_dir, "experiment.json")) as f:
         cfg = json.load(f)["config"]
-    name = sim_name(cfg)
+    name = sim_name(cfg, logged_policy(run_dir))
     lives, actions, problems, times = logtrace.load(os.path.join(run_dir, "kv_events.tsv"), with_times=True)
     pol = policies.make(name, lives=lives, actions=actions)
     s = Simulator(run_blocks(run_dir), pol).run(lives, actions, times)

@@ -14,6 +14,9 @@ Parts (report section in brackets):
   C  800 blocks: stable and 30% one-off, 3 rates each              [Table 3]
   D  drift (guardrail) at 14 req/s; caching off (reference);       [Table 3, Table 5b, Table 9]
      GPU ablation of our method; SQuAD with the final method
+  E  added after A-D: 30% one-off 800 blocks at 8 req/s (its peak   [Table 3, Table 5b]
+     sat at the top rate, 7); popularity re-ranked every 60 s, the
+     case where decay matters in the simulator: 4 policies + LFU
 Rates bracket LRU's knee from Phase 3.3 (busy / near collapse) and go one step past it, so the
 peak goodput of a policy that moves the knee is still inside the sweep.
 """
@@ -41,9 +44,13 @@ SCEN = {
     "b800_stable": ("", "", 800, [6, 8, 9]),
     "b800_oneoff30": ("--oneoff-frac 0.3", "_oneoff0.3", 800, [4, 6, 7]),
     "drift": ("--drift-at 0.5", "_drift0.5", 1600, [14]),
+    "drift60": ("--drift-every 60", "_driftevery60", 1600, [14]),  # part E
 }
+# Part E (added after A-D): rates beyond the first sweep, where a peak sat at the top rate
+EXTRA_RATES = {"b800_oneoff30": [8]}
 OFF = {"off": [(1600, [6, 8]), (800, [4, 6])]}       # caching off: stable traces
 ABL_POINTS = [("stable", 14), ("oneoff30", 10)]
+ABL_E = [("drift60", 14, "ours_lfu")]  # part E: decay where popularity changes every 60 s
 QA_TRACE = TR + "qa_squad_n50_mix_L1024_a0.9_r12.0_T300_s0.jsonl"  # same as Phases 3.5 / 6.4
 
 
@@ -64,8 +71,13 @@ def run(label, blocks, pol, env, tr, caching=True):
 
 
 def parts():
-    out = {"a": [], "b": [], "c": [], "d": []}
-    which = {"stable": "a", "oneoff30": "b", "b800_stable": "c", "b800_oneoff30": "c", "drift": "d"}
+    out = {"a": [], "b": [], "c": [], "d": [], "e": []}
+    which = {"stable": "a", "oneoff30": "b", "b800_stable": "c", "b800_oneoff30": "c", "drift": "d", "drift60": "e"}
+    for scen, rate in [(sc, r) for sc in EXTRA_RATES for r in EXTRA_RATES[sc]]:
+        for seed in SEEDS:
+            tr, _ = trace(scen, rate, seed)
+            for lab, (pol, env) in POLICIES.items():
+                out["e"].append(run(f"{scen}_r{rate}_s{seed}_{lab}", SCEN[scen][2], pol, env, tr))
     for scen, (_, _, blocks, rates) in SCEN.items():
         for rate in rates:
             for seed in SEEDS:  # policies back to back on the same trace
@@ -83,6 +95,11 @@ def parts():
             tr, _ = trace(scen, rate, seed)
             for lab, (pol, env) in ABLATION.items():
                 out["d"].append(run(f"abl_{scen}_r{rate}_s{seed}_{lab}", 1600, pol, env, tr))
+    for scen, rate, lab in ABL_E:
+        for seed in SEEDS:
+            tr, _ = trace(scen, rate, seed)
+            pol, env = ABLATION[lab]
+            out["e"].append(run(f"abl_{scen}_r{rate}_s{seed}_{lab}", SCEN[scen][2], pol, env, tr))
     for lab in ("lru", "ours"):
         pol, env = POLICIES[lab]
         out["d"].append(run(f"qa_mix_r12_s0_{lab}", 1600, pol, env, QA_TRACE))
@@ -98,7 +115,7 @@ def needed_traces():
             seen[r["trace"]] = None
     cmds = []
     for scen, (flags, part, _, rates) in SCEN.items():
-        for rate in rates:
+        for rate in rates + EXTRA_RATES.get(scen, []):
             for seed in SEEDS:
                 tr, _ = trace(scen, rate, seed)
                 cmds.append((tr, f"--split test --seed {seed} --rate {rate} {flags}".strip()))
@@ -118,6 +135,7 @@ DESC = {
     "a": "stable, 1600 blocks: 4 rates x 4 policies x 3 seeds",
     "b": "30% one-off, 1600 blocks: 4 rates x 4 policies x 3 seeds",
     "c": "800 blocks, stable and 30% one-off: 3 rates each x 4 policies x 3 seeds",
+    "e": "added runs: 30% one-off 800 blocks at 8 req/s; popularity re-ranked every 60 s (4 policies + LFU)",
     "d": "drift guardrail, caching off, GPU ablation of our method, SQuAD with the final method",
 }
 

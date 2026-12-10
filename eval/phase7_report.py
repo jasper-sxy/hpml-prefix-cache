@@ -28,7 +28,8 @@ POL_NAME = {"off": "caching off", "lru": "LRU", "slru75": "segmented LRU 75%", "
             "ours_lfu": "ours with LFU (no decay)"}
 SCEN_NAME = {"stable": "stable, 1600 blocks", "oneoff30": "30% one-off, 1600 blocks",
              "b800_stable": "stable, 800 blocks", "b800_oneoff30": "30% one-off, 800 blocks",
-             "drift": "drift, 1600 blocks", "off": "caching off, 1600 blocks",
+             "drift": "drift once (150 s), 1600 blocks",
+             "drift60": "drift every 60 s, 1600 blocks", "off": "caching off, 1600 blocks",
              "b800_off": "caching off, 800 blocks"}
 MAIN = ["stable", "oneoff30", "b800_stable", "b800_oneoff30"]
 COLORS = {"lru": "#8C8C8C", "slru75": "#E69F00", "s3fifo": "#009E73", "ours": "#0072B2", "off": "#CC79A7"}
@@ -68,7 +69,7 @@ def pols_in(rows):
 
 def per_rate(runs, out):
     lines = ["# Phase 7: every operating point (mean ± std over trace seeds)", ""]
-    for scen in [s for s in MAIN + ["drift"] if any(r["scen"] == s for r in runs)]:
+    for scen in [s for s in MAIN + ["drift", "drift60"] if any(r["scen"] == s for r in runs)]:
         rows = [r for r in runs if r["scen"] == scen]
         pols = pols_in(rows)
         lines += [f"## {SCEN_NAME.get(scen, scen)}", "",
@@ -114,7 +115,7 @@ def peak_table(runs, out):
             if p != "lru" and "lru" in peak:
                 ch = [100 * (peak[p][sd][0] / peak["lru"][sd][0] - 1) for sd in seeds
                       if sd in peak[p] and sd in peak["lru"]]
-                cell += f" ({ms(ch, '{:+.1f}')}%)"
+                cell += f" ({ms(ch, '{:+.1f}')}%, ahead on {sum(c > 0 for c in ch)}/{len(ch)} traces)"
             cell += f"; hit {st.mean(hit):.3f}" if hit else ""
             cells.append(cell)
             res[scen][p] = {"peak_mean": st.mean(g), "peak_std": st.stdev(g) if len(g) > 1 else 0.0,
@@ -129,7 +130,8 @@ def peak_table(runs, out):
 def extra(runs, out):
     lines = ["# Phase 7: guardrail, reference and ablation", ""]
     res = {}
-    for title, scen_pred in (("Drift (popularity re-ranked at 150 s), 14 req/s, 1600 blocks", lambda s: s == "drift"),
+    for title, scen_pred in (("Drift (popularity re-ranked once at 150 s, or every 60 s), 14 req/s, 1600 blocks",
+                              lambda s: s in ("drift", "drift60")),
                              ("Caching off (stable traces)", lambda s: s in ("off", "b800_off"))):
         rows = [r for r in runs if scen_pred(r["scen"])]
         if not rows:
@@ -178,9 +180,8 @@ def figures(runs, out):
         fig, axes = plt.subplots(1, len(scens), figsize=(3.4 * len(scens), 3.3), squeeze=False)
         for ax, scen in zip(axes[0], scens):
             rows = [r for r in runs if r["scen"] == scen]
-            extra_rows = off[800 if scen.startswith("b800") else 1600] if key == "goodput" else []
-            for p in ["off", "lru", "slru75", "s3fifo", "ours"]:
-                sel = extra_rows if p == "off" else [r for r in rows if r["pol"] == p]
+            for p in ["lru", "slru75", "s3fifo", "ours"]:
+                sel = [r for r in rows if r["pol"] == p]
                 if not sel:
                     continue
                 rates = sorted({r["rate"] for r in sel})
@@ -188,15 +189,23 @@ def figures(runs, out):
                 sd = [st.stdev(v) if len(v) > 1 else 0 for v in
                       ([r[key] for r in sel if r["rate"] == x] for x in rates)]
                 ax.errorbar(rates, mean, yerr=sd, color=COLORS[p], marker="o", markersize=5,
-                            linewidth=2 if p == "ours" else 1.4, capsize=2,
-                            linestyle=":" if p == "off" else "-", label=POL_NAME[p])
+                            linewidth=2 if p == "ours" else 1.4, capsize=2, label=POL_NAME[p])
+            lo, hi = min(r["rate"] for r in rows), max(r["rate"] for r in rows)
+            ax.set_xlim(lo - 0.4, hi + 0.4)
+            ax.set_xticks(sorted({r["rate"] for r in rows}))
             if key == "goodput":
-                lim = max(r["rate"] for r in rows)
-                ax.plot([0, lim], [0, lim], color="#CCCCCC", linewidth=0.8, zorder=0)
-                ax.set_xlim(min(r["rate"] for r in rows + extra_rows) - 0.5, lim + 0.5)
-                ax.set_ylim(0, lim + 0.5)
+                ax.plot([lo - 0.4, hi + 0.4], [lo - 0.4, hi + 0.4], color="#CCCCCC", linewidth=0.8, zorder=0)
+                # caching off ran on the stable traces: shown as its best mean goodput, stable panels only
+                o = off[800 if scen.startswith("b800") else 1600]
+                if o and "oneoff" not in scen:
+                    best = max(st.mean([r["goodput"] for r in o if r["rate"] == x]) for x in {r["rate"] for r in o})
+                    ax.axhline(best, color=COLORS["off"], linewidth=1.2, linestyle=":")
+                    ax.text(lo - 0.3, best + 0.15, f"caching off, best: {best:.1f}", fontsize=7.5, color="#555555")
+                ymin = min(min(r["goodput"] for r in rows), min([r["goodput"] for r in o] or [99]) if "oneoff" not in scen else 99)
+                ax.set_ylim(max(0, ymin - 1), hi + 0.5)
             else:
                 ax.axhline(300, color="#CCCCCC", linewidth=0.8, linestyle="--", zorder=0)
+                ax.text(lo - 0.3, 315, "TTFT target", fontsize=7.5, color="#555555")
             ax.set_title(SCEN_NAME.get(scen, scen), fontsize=9.5, color="#191919", loc="left")
             ax.set_xlabel("offered load (requests/s)", fontsize=8.5, color="#333333")
             for s in ("top", "right"):
@@ -210,6 +219,44 @@ def figures(runs, out):
         fig.tight_layout(rect=(0, 0, 1, 0.92))
         fig.savefig(os.path.join(out, fname), dpi=160)
         plt.close(fig)
+
+
+def paired_figure(runs, out):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    g = {(r["scen"], r["rate"], r["seed"], r["pol"]): r for r in runs}
+    scens = [s for s in MAIN if any(r["scen"] == s for r in runs)]
+    if not scens:
+        return
+    fig, axes = plt.subplots(1, len(scens), figsize=(3.4 * len(scens), 3.3), squeeze=False, sharey=True)
+    for ax, scen in zip(axes[0], scens):
+        rates = sorted({r["rate"] for r in runs if r["scen"] == scen})
+        for p in ["s3fifo", "slru75", "ours"]:
+            m, sd = [], []
+            for x in rates:
+                ch = [100 * (g[(scen, x, k, p)]["goodput"] / g[(scen, x, k, "lru")]["goodput"] - 1)
+                      for k in sorted({r["seed"] for r in runs}) if (scen, x, k, p) in g and (scen, x, k, "lru") in g]
+                m.append(st.mean(ch))
+                sd.append(st.stdev(ch) if len(ch) > 1 else 0)
+            ax.errorbar(rates, m, yerr=sd, color=COLORS[p], marker="o", markersize=5,
+                        linewidth=2 if p == "ours" else 1.4, capsize=2, label=POL_NAME[p])
+        ax.axhline(0, color=COLORS["lru"], linewidth=1.2)
+        ax.text(rates[-1] + 0.1, 0.3, "LRU", fontsize=8, color="#555555")
+        ax.set_xlim(rates[0] - 0.4, rates[-1] + 0.6)
+        ax.set_xticks(rates)
+        ax.set_title(SCEN_NAME.get(scen, scen), fontsize=9.5, color="#191919", loc="left")
+        ax.set_xlabel("offered load (requests/s)", fontsize=8.5, color="#333333")
+        for k in ("top", "right"):
+            ax.spines[k].set_visible(False)
+        ax.tick_params(labelsize=8, colors="#555555")
+        ax.grid(color="#EEEEEE", linewidth=0.7)
+    axes[0][0].set_ylabel("goodput change vs LRU, same trace (%)", fontsize=8.5, color="#333333")
+    h, lab = axes[0][0].get_legend_handles_labels()
+    fig.legend(h, lab, loc="upper center", ncol=len(lab), frameon=False, fontsize=8.5, bbox_to_anchor=(0.5, 1.03))
+    fig.tight_layout(rect=(0, 0, 1, 0.92))
+    fig.savefig(os.path.join(out, "goodput_change_vs_rate.png"), dpi=160)
+    plt.close(fig)
 
 
 def main():
@@ -226,6 +273,7 @@ def main():
     peaks = peak_table(runs, a.tables)
     extra(runs, a.tables)
     figures(runs, a.figures)
+    paired_figure(runs, a.figures)
     json.dump({"runs": runs, "peaks": peaks}, open(os.path.join(a.tables, "phase7.json"), "w"), indent=1)
     print(open(os.path.join(a.tables, "main_table.md")).read())
 

@@ -109,23 +109,26 @@ def main():
     p.add_argument("--spacing", type=float, default=1.5)
     p.add_argument("--mix-base", nargs="*", default=[], help="load traces to mix the questions into")
     p.add_argument("--repeat", type=int, default=4, help="times each question is asked in a mixed trace")
-    p.add_argument("--trace-dir", default="workload/traces/Qwen__Qwen2.5-3B-Instruct")
+    p.add_argument("--trace-dir", default=None, help="default: workload/traces/<model>")
+    p.add_argument("--qa-out", default=None, help="default: eval/qa_squad_n<N>.json (Qwen2.5-3B's set)")
     a = p.parse_args()
+    a.trace_dir = a.trace_dir or os.path.join("workload/traces", a.model.replace("/", "__"))
     from transformers import AutoTokenizer
     tok = AutoTokenizer.from_pretrained(a.model)
     docs, items = build(load_squad(), tok, a.n_articles, a.per_article, a.prefix_len)
     n = len(items)
-    with open(f"eval/qa_squad_n{n}.json", "w") as f:
+    qa_path = a.qa_out or f"eval/qa_squad_n{n}.json"
+    with open(qa_path, "w") as f:
         json.dump({"source": "SQuAD v1.1 validation (rajpurkar/squad)", "prefix_len": a.prefix_len,
                    "suffix": SUFFIX, "items": items}, f, indent=1, ensure_ascii=False)
-    print(f"wrote eval/qa_squad_n{n}.json: {n} questions from {len(docs)} articles")
+    print(f"wrote {qa_path}: {n} questions from {len(docs)} articles")
     recs = records(docs, items, tok, a.prefix_len, a.max_tokens)
     args = {"model": a.model, "prefix_len": a.prefix_len, "max_tokens": a.max_tokens, "alpha": None,
             "rate": round(1 / a.spacing, 4), "duration": round(n * a.spacing, 1), "seed": 0,
             "drift_at": None, "burst_at": None, "oneoff_frac": 0.0}
     seq = [dict(r, t=round(i * a.spacing, 4)) for i, r in enumerate(recs)]
     write_trace(os.path.join(a.trace_dir, f"qa_squad_n{n}_seq_sp{a.spacing}.jsonl"), seq,
-                {"args": args, "qa": f"eval/qa_squad_n{n}.json"})
+                {"args": args, "qa": qa_path})
     for base in a.mix_base:
         with open(base) as f:
             base_recs = [json.loads(line) for line in f]
@@ -137,7 +140,7 @@ def main():
         mixed = sorted(base_recs + extra, key=lambda r: r["t"])
         name = f"qa_squad_n{n}_mix_" + os.path.basename(base)
         write_trace(os.path.join(a.trace_dir, name), mixed,
-                    dict(base_meta, qa=f"eval/qa_squad_n{n}.json", qa_repeat=a.repeat, mixed_into=base))
+                    dict(base_meta, qa=qa_path, qa_repeat=a.repeat, mixed_into=base))
 
 
 if __name__ == "__main__":

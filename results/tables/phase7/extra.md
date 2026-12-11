@@ -1,13 +1,17 @@
 # Phase 7: guardrail, reference and ablation
 
-## Drift (popularity re-ranked at 150 s), 14 req/s, 1600 blocks
+## Drift (popularity re-ranked once at 150 s, or every 60 s), 14 req/s, 1600 blocks
 
 | scenario | rate | policy | goodput | SLO met | TTFT p99 |
 |---|---|---|---|---|---|
-| drift, 1600 blocks | 14 | LRU | 13.09 ± 0.14 | 0.924 ± 0.015 | 716 ± 124 |
-| drift, 1600 blocks | 14 | segmented LRU 75% | 13.37 ± 0.17 | 0.943 ± 0.019 | 648 ± 117 |
-| drift, 1600 blocks | 14 | S3-FIFO | 13.16 ± 0.20 | 0.928 ± 0.019 | 703 ± 124 |
-| drift, 1600 blocks | 14 | ours | 13.49 ± 0.15 | 0.952 ± 0.018 | 613 ± 133 |
+| drift once (150 s), 1600 blocks | 14 | LRU | 13.09 ± 0.14 | 0.924 ± 0.015 | 716 ± 124 |
+| drift once (150 s), 1600 blocks | 14 | segmented LRU 75% | 13.37 ± 0.17 | 0.943 ± 0.019 | 648 ± 117 |
+| drift once (150 s), 1600 blocks | 14 | S3-FIFO | 13.16 ± 0.20 | 0.928 ± 0.019 | 703 ± 124 |
+| drift once (150 s), 1600 blocks | 14 | ours | 13.49 ± 0.15 | 0.952 ± 0.018 | 613 ± 133 |
+| drift every 60 s, 1600 blocks | 14 | LRU | 12.70 ± 0.10 | 0.898 ± 0.006 | 763 ± 88 |
+| drift every 60 s, 1600 blocks | 14 | segmented LRU 75% | 12.96 ± 0.14 | 0.916 ± 0.009 | 733 ± 89 |
+| drift every 60 s, 1600 blocks | 14 | S3-FIFO | 12.76 ± 0.12 | 0.902 ± 0.007 | 781 ± 76 |
+| drift every 60 s, 1600 blocks | 14 | ours | 12.98 ± 0.14 | 0.917 ± 0.009 | 677 ± 77 |
 
 ## Caching off (stable traces)
 
@@ -22,6 +26,9 @@
 
 | point | variant | goodput | change vs ours | token hit rate |
 |---|---|---|---|---|
+| drift every 60 s, 1600 blocks, 14 req/s | LRU | 12.70 ± 0.10 | -2.2 ± 0.4% | 0.567 ± 0.004 |
+| drift every 60 s, 1600 blocks, 14 req/s | ours | 12.98 ± 0.14 |  | 0.605 ± 0.006 |
+| drift every 60 s, 1600 blocks, 14 req/s | ours with LFU (no decay) | 12.87 ± 0.11 | -0.8 ± 0.9% | 0.594 ± 0.006 |
 | 30% one-off, 1600 blocks, 10 req/s | LRU | 9.13 ± 0.25 | -3.5 ± 0.4% | 0.317 ± 0.019 |
 | 30% one-off, 1600 blocks, 10 req/s | ours | 9.46 ± 0.22 |  | 0.400 ± 0.023 |
 | 30% one-off, 1600 blocks, 10 req/s | ours without queue protection | 9.44 ± 0.22 | -0.2 ± 0.2% | 0.399 ± 0.024 |

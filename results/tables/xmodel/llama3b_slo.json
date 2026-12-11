@@ -1,0 +1,6 @@
+{
+ "ttft_p50": 99.78,
+ "tpot_p50": 11.14,
+ "slo_ttft_ms": 300,
+ "slo_tpot_ms": 35
+}

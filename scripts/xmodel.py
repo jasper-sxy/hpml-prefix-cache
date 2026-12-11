@@ -10,6 +10,7 @@ rate sweep, then the Phase 7 design (test traces, 3 seeds, paired) with LRU and 
     python scripts/xmodel.py configs <key>       configs/xmodel_<key>_{check,knee}.yaml
     python scripts/xmodel.py knee <key>          SLO from the calibration run; LRU goodput per rate
     python scripts/xmodel.py main <key> S1,S2,S3 O1,O2,O3   test traces + configs/xmodel_<key>_main.yaml
+    python scripts/xmodel.py report [keys...]    tables per model (Phase 7 report tool), SQuAD, cross-model table
     python scripts/xmodel.py summary             what each model needs
 
 Batch 1 per model: _check (2 runs with the event log: LRU and ours, replayed in the simulator,
@@ -221,6 +222,61 @@ def main_cfg(key, stable, oneoff):
           f"SLO {slo['slo_ttft_ms']} / {slo['slo_tpot_ms']} ms; SQuAD", runs, d)
 
 
+def report(keys):
+    """Per model: the Phase 7 tables and figures for its main runs, SQuAD accuracy; then one
+    cross-model table with Qwen2.5-3B (Phase 7) as the first row."""
+    rows = []
+    p7 = json.load(open("results/tables/phase7/phase7.json"))["peaks"]
+    qwen3b = {"name": "Qwen2.5-3B (Phase 7)", "kv": 36.0, "w": 6.2, "slo": "300 / 35", "peaks": p7, "qa": "78.0% / 78.0%"}
+    rows.append(qwen3b)
+    names = {"llama3b": "Llama-3.2-3B", "phi4mini": "Phi-4-mini (3.8B)", "qwen7b": "Qwen2.5-7B"}
+    for k in keys:
+        exp = f"results/raw/xmodel_{k}_main"
+        if not os.path.isdir(exp):
+            print(f"{k}: no main runs yet")
+            continue
+        t, fig = f"results/tables/xmodel/{k}", f"results/figures/xmodel/{k}"
+        subprocess.run([sys.executable, "eval/phase7_report.py", exp, "--tables", t, "--figures", fig],
+                       check=True, stdout=subprocess.DEVNULL)
+        qa = subprocess.run([sys.executable, "eval/score_qa.py", "--qa", f"eval/qa_squad_n50_{k}.json", exp],
+                            capture_output=True, text=True).stdout
+        open(f"{t}/qa_accuracy.txt", "w").write(qa)
+        acc = {}
+        for line in qa.splitlines():
+            parts = line.split()
+            if parts and parts[0].startswith("qa_mix") and len(parts) > 2:
+                acc["ours" if "_ours_" in parts[0] else "lru"] = parts[2]
+        m = json.load(open(f"results/tables/xmodel/{k}_model.json"))
+        slo = json.load(open(f"results/tables/xmodel/{k}_slo.json"))
+        rows.append({"name": names.get(k, k), "kv": m["kv_kb_per_token"], "w": m["weights_gb"],
+                     "slo": f"{slo['slo_ttft_ms']} / {slo['slo_tpot_ms']}",
+                     "peaks": json.load(open(f"{t}/phase7.json"))["peaks"],
+                     "qa": f"{acc.get('lru', '-')} / {acc.get('ours', '-')}"})
+
+    def cell(pk, scen):
+        try:
+            lru, ours = pk[scen]["lru"], pk[scen]["ours"]
+        except KeyError:
+            return "-", "-", "-"
+        ch = ours["change_vs_lru_pct"]
+        wins = sum(c > 0 for c in ch)
+        sd = (sum((c - sum(ch) / len(ch)) ** 2 for c in ch) / (len(ch) - 1)) ** 0.5 if len(ch) > 1 else 0
+        return (f"{lru['peak_mean']:.2f} -> {ours['peak_mean']:.2f}",
+                f"{sum(ch) / len(ch):+.1f} ± {sd:.1f}% ({wins}/{len(ch)})",
+                f"{lru['hit_mean']:.3f} -> {ours['hit_mean']:.3f}")
+    lines = ["# Cross-model: peak goodput, LRU against ours (1600 blocks, test traces, 3 seeds, paired)", "",
+             "| model | KV per token (KB) | weights (GB) | SLO TTFT / TPOT (ms) | scenario | peak goodput LRU -> ours (req/s) | change (traces ahead) | token hit rate LRU -> ours | SQuAD LRU / ours |",
+             "|---|---|---|---|---|---|---|---|---|"]
+    for r in rows:
+        for i, scen in enumerate(("stable", "oneoff30")):
+            g, ch, h = cell(r["peaks"], scen)
+            head = f"| {r['name']} | {r['kv']:.0f} | {r['w']} | {r['slo']} |" if i == 0 else "| | | | |"
+            lines.append(f"{head} {'stable' if scen == 'stable' else '30% one-off'} | {g} | {ch} | {h} | {r['qa'] if i == 0 else ''} |")
+    os.makedirs("results/tables/xmodel", exist_ok=True)
+    open("results/tables/xmodel/cross_model.md", "w").write("\n".join(lines) + "\n")
+    print("\n".join(lines))
+
+
 def main():
     a = sys.argv[1:]
     if not a or a[0] == "summary":
@@ -234,6 +290,8 @@ def main():
         configs(a[1])
     elif a[0] == "knee":
         knee(a[1])
+    elif a[0] == "report":
+        report(a[1:] or list(MODELS))
     elif a[0] == "main":
         main_cfg(a[1], [float(x) for x in a[2].split(",")], [float(x) for x in a[3].split(",")])
     else:

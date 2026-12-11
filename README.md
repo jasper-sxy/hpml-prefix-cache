@@ -3,7 +3,9 @@
 We study prefix-cache eviction in vLLM under a fixed KV-cache budget, and test whether a
 workload-aware policy improves goodput over vLLM's native LRU eviction. Our policy, built into
 our vLLM fork, ranks cached blocks by a decayed count of how often requests ask for them (30 s
-half-life), and keeps the blocks that waiting requests need until last.
+half-life), and keeps the blocks that waiting requests need until last. On held-out traces it
+raises peak goodput by 2.3-4.1% over LRU in every scenario and on every trace (6-14% in
+overload), at +67 us of CPU per scheduler step and with unchanged answer accuracy (Phase 7).
 
 ## Status
 - [x] Phase 1: vLLM running with a capped KV cache; prefix-cache smoke test passed
@@ -19,7 +21,9 @@ half-life), and keeps the blocks that waiting requests need until last.
 - [x] Phase 6: pluggable eviction in our vLLM fork (`KV_EVICT_POLICY`): our method and two
       baselines (segmented LRU, S3-FIFO); every GPU run matches the simulator block by block;
       vLLM tests, answer quality and CPU cost checked; first comparison under load
-- [ ] Phase 7: held-out experiments and cross-model validation
+- [x] Phase 7: held-out experiments, 233 GPU runs on test traces (3 seeds, paired): peak
+      goodput, drift guardrails, GPU ablation, caching off, SQuAD; cross-model validation not
+      done (one model)
 - [ ] Phase 8: analysis, demo, report
 
 ## Environment (tested)
@@ -29,7 +33,7 @@ half-life), and keeps the blocks that waiting requests need until last.
 | vLLM | 0.33.0 (tag `v0.33.0`, commit `4ba787e`), editable install of our fork, see below |
 | PyTorch | 2.14.0+cu130 |
 | Python | 3.12 (conda env `vllm`), plus matplotlib, pyyaml |
-| Model | Qwen/Qwen2.5-3B-Instruct (Llama-3.2-3B-Instruct pending access) |
+| Model | Qwen/Qwen2.5-3B-Instruct (all phases; no second model was tested) |
 
 ## Known issues
 - If the system `nvcc` is older than CUDA 12.8, FlashInfer's sampler JIT build fails
@@ -472,17 +476,104 @@ from Phase 3.3 (`configs/phase6_compare.yaml`, [`eval/compare_policies.py`](eval
   overload (+13.7%). Phase 7 therefore compares **peak goodput** over a sweep of request rates,
   on held-out test traces with three repetitions.
 
+### Phase 7: held-out experiments
+Every run uses traces built from the **test** documents, which no earlier phase used for tuning.
+Each condition has three traces (seeds 1-3) as its three repetitions, and all policies run on the
+same three traces back to back, so every comparison is paired: the change against LRU is computed
+per trace, then averaged. Each scenario is swept over rates from where LRU gets busy to one step
+past its collapse (Phase 3.3), and a policy is scored by its **peak goodput**, the best goodput over
+the sweep. Event log off. 233 runs, about 25 GPU hours, matrix in
+[`scripts/phase7_matrix.py`](scripts/phase7_matrix.py) (`configs/phase7_{a..e}.yaml`), tables and
+figures from [`eval/phase7_report.py`](eval/phase7_report.py) (`results/tables/phase7/`).
+
+| Part | Runs | Content |
+|---|---|---|
+| A | 48 | stable, 1600 blocks, 12 / 14 / 15 / 16 req/s, 4 policies x 3 traces |
+| B | 48 | 30% one-off, 1600 blocks, 8 / 10 / 11 / 12 req/s |
+| C | 72 | 800 blocks: stable 6 / 8 / 9, 30% one-off 4 / 6 / 7 req/s |
+| D | 38 | drift once at 150 s (14 req/s); caching off; GPU ablation; SQuAD |
+| E | 27 | 30% one-off, 800 blocks, 8 req/s (its peak sat at the top rate); drift every 60 s (14 req/s) with an LFU ablation |
+
+**Peak goodput** (requests/s meeting the SLO; mean ± std over 3 traces; in brackets the paired
+change against LRU and on how many traces the policy beats LRU; mean token hit rate over all
+rates):
+
+| Scenario | LRU | segmented LRU 75% | S3-FIFO | ours |
+|---|---|---|---|---|
+| stable, 1600 blocks | 13.16 ± 0.16 (hit 57.4%) | 13.40 (+1.8%, 3/3) | 13.19 (+0.2%, 1/3) | **13.66 (+3.8 ± 0.9%, 3/3)** (hit 62.8%) |
+| 30% one-off, 1600 blocks | 9.13 ± 0.25 (31.7%) | 9.35 (+2.4%, 3/3) | 9.25 (+1.3%, 3/3) | **9.51 (+4.1 ± 0.6%, 3/3)** (39.2%) |
+| stable, 800 blocks | 7.17 ± 0.09 (39.0%) | 7.24 (+0.9%, 3/3) | 7.16 (-0.2%, 1/3) | **7.35 (+2.6 ± 0.2%, 3/3)** (45.6%) |
+| 30% one-off, 800 blocks | 5.94 ± 0.22 (21.1%) | 6.03 (+1.5%, 3/3) | 5.94 (+0.1%, 1/3) | **6.07 (+2.3 ± 0.4%, 3/3)** (28.1%) |
+
+Caching off peaks at about 6.1 requests/s with 1600 blocks and 4.8 with 800: prefix caching alone
+roughly doubles capacity, and the eviction policy decides a few percent more.
+
+![Goodput change against LRU, paired by trace](results/figures/phase7/goodput_change_vs_rate.png)
+
+- **Ours is never worse than LRU.** Over all 17 scenario-rate points x 3 traces (51 paired
+  comparisons), ours has the higher goodput in 50 and ties in 1 (800 blocks, one-off, 4 req/s,
+  where both meet the SLO for 99.75% of requests). Segmented LRU also beats LRU in all 51, by
+  less; S3-FIFO is level with LRU (higher in 40 of 51; -2.7% to +2.6%). The ranking is the one the
+  simulator gave in Phase 5 and the dev traces gave in Phase 6.6.
+- **The gain grows with load.** At light load every policy meets the SLO for almost every request,
+  so a higher hit rate cannot show (0-2%). Near the peak ours gains 2-4%, in overload 6-14% (stable
+  16 req/s +8.8%, one-off 12 req/s +14.2%, 800 blocks one-off 8 req/s +8.8%). Absolute goodput
+  curves: [`goodput_vs_rate.png`](results/figures/phase7/goodput_vs_rate.png).
+- **Latency**: ours has the lowest TTFT p99 at 16 of the 17 points (stable 14 req/s: 586 ms
+  against 710 ms; the exception is the lightest 800-block point, 238 ms against segmented LRU's
+  236 ms) and a 0.4-2.7 ms lower TPOT p50 than LRU, because fewer prompt tokens are computed per
+  engine step ([`ttft_p99_vs_rate.png`](results/figures/phase7/ttft_p99_vs_rate.png)).
+- **The hit-rate gain shrinks with load** (stable 1600 blocks: +7.6 points at 12 req/s, +3.6 at
+  16), while LRU's hit rate stays flat. Our guess, not checked: under load more blocks are held by
+  running requests, so the policy chooses among fewer free blocks.
+
+**Guardrails** (popularity changes, where counting past requests can mislead), 1600 blocks,
+14 req/s:
+
+| Trace | LRU | segmented LRU 75% | S3-FIFO | ours |
+|---|---|---|---|---|
+| drift once (all documents re-ranked at 150 s) | 13.09 (57.4%) | 13.37 (60.3%) | 13.16 (58.7%) | **13.49 (+3.0%, 3/3)** (62.7%) |
+| drift every 60 s | 12.70 (56.7%) | 12.96 (59.4%) | 12.76 (58.3%) | **12.98 (+2.2%, 3/3)** (60.5%) |
+
+Re-ranking every minute is the hardest case for ours: its hit-rate lead over LRU drops to 3.8
+points and it is level with segmented LRU on goodput (+0.2%), but it keeps the highest hit rate
+and the lowest TTFT p99 (677 ms against 733-781 ms).
+
+**GPU ablation** (one part of ours changed, same traces; change against ours):
+
+| Point | without queue protection | without decay (LFU) | LRU |
+|---|---|---|---|
+| stable, 14 req/s | -0.6 ± 0.6% (hit -0.1 points) | -0.5 ± 0.3% (0.0) | -3.4% (-6.0) |
+| 30% one-off, 10 req/s | -0.2 ± 0.2% (-0.1) | -0.0 ± 0.4% (+0.1) | -3.5% (-8.3) |
+| drift every 60 s, 14 req/s | | -0.8 ± 0.9% (-1.1, lower on 3/3 traces) | -2.2% (-3.8) |
+
+- The gain comes from evicting by frequency. Decay is insurance: with stable popularity it neither
+  helps nor hurts; when popularity changes every minute it keeps 1.1 more points of hit rate, as
+  the simulator predicted (1.9 points on the same kind of trace), but the goodput difference is
+  within the noise of three traces.
+- Waiting-queue protection has no measurable effect at these loads: requests wait only 10-50 ms
+  before admission, too short for many evictions to hit their blocks (Phase 5.4 measured the wait
+  and predicted 0.1 points).
+
+**Answers**: SQuAD accuracy 78.0% with LRU and with ours (the 50 questions of Phases 3.5 and 6.4,
+200 requests in a 12 req/s mix; `results/tables/phase7/qa_accuracy.txt`).
+
+**Limits**: one model (Qwen2.5-3B) and one GPU; synthetic retrieval-style traces with Zipf
+popularity, which favour frequency (multi-turn chat traces were not tested); three traces per
+condition, enough for the paired differences above but not for small effects such as decay's
+goodput gain; peak goodput is read off a sweep with 1 request/s steps.
+
 ## Repository layout
 | Path | Content | Phase |
 |---|---|---|
-| `scripts/` | server launch script, prefix-cache smoke test | 1 |
-| `workload/` | document pool, question templates, trace generator | 2 |
+| `scripts/` | server launch script, prefix-cache smoke test; Phase 7 run matrix | 1, 7 |
+| `workload/` | document pool, question templates, trace generator (dev and test splits) | 2, 7 |
 | `client/` | replay client, metrics, timeline plot, experiment runner, W&B uploader | 2 |
 | `configs/` | experiment configs (YAML) | 2+ |
 | `profiling/` | profiling scripts and results ([README](profiling/README.md)); CPU cost of the policies | 3, 6 |
 | `docs/` | notes for the team (how vLLM evicts prefix-cache blocks) | 4 |
 | `eventlog/` | block event log analysis and overhead check ([README](eventlog/README.md)) | 4 |
-| `eval/` | correctness and quality checks; policy comparison table and figure | 3, 6, 7 |
+| `eval/` | correctness and quality checks; policy comparison; Phase 7 tables and figures | 3, 6, 7 |
 | `sim/` | offline eviction simulator, policies, sweep and figures; replay checks against vLLM ([README](sim/README.md)) | 5, 6 |
 | `results/` | summary tables and figures (raw runs are not in git) | 3+ |
 | `third_party/vllm/` | our vLLM fork (submodule, branch `prefix-evict` from v0.33.0), installed editable | 4, 6 |

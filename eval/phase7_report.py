@@ -232,7 +232,7 @@ def paired_figure(runs, out):
     fig, axes = plt.subplots(1, len(scens), figsize=(3.4 * len(scens), 3.3), squeeze=False, sharey=True)
     for ax, scen in zip(axes[0], scens):
         rates = sorted({r["rate"] for r in runs if r["scen"] == scen})
-        for p in ["s3fifo", "slru75", "ours"]:
+        for p in [q for q in ["s3fifo", "slru75", "ours"] if any(r["pol"] == q and r["scen"] == scen for r in runs)]:
             m, sd = [], []
             for x in rates:
                 ch = [100 * (g[(scen, x, k, p)]["goodput"] / g[(scen, x, k, "lru")]["goodput"] - 1)

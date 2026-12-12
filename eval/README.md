@@ -45,7 +45,10 @@ remain the main correctness check.
 1,024 tokens, 5 questions per article whose paragraph lies inside the cut and whose answer has
 at most 4 words. Prompt: document + "Question: ... Answer with a few words from the article.
 Answer:". Correct = a gold answer appears, as whole words after SQuAD normalization, in the
-first non-empty line of the output. `configs/phase3_qa.yaml`, 1600 blocks, about 20 min:
+first non-empty line of the output, cut at the model's first end-of-sequence token. (The replay
+sets ignore_eos so that every request makes 64 tokens; without the cut, an end token on the
+answer line, e.g. Llama's "1483.<|eot_id|>...", made correct answers count as wrong. The cut was
+added in Phase 7.6; every run was rescored, `results/tables/qa_rescored.txt`.) `configs/phase3_qa.yaml`, 1600 blocks, about 20 min:
 
     export HF_ENDPOINT=https://hf-mirror.com
     T=workload/traces/Qwen__Qwen2.5-3B-Instruct
@@ -53,12 +56,12 @@ first non-empty line of the output. `configs/phase3_qa.yaml`, 1600 blocks, about
     python client/run_experiment.py configs/phase3_qa.yaml
     python eval/score_qa.py --qa eval/qa_squad_n50.json results/raw/phase3_qa --show 5
 
-| Run | QA requests | Accuracy |
+| Run | QA requests | Accuracy (first scoring, without the cut) |
 |---|---|---|
-| caching off, one question at a time | 50 | 78.0% |
-| LRU, one at a time (questions 2-5 of each article hit) | 50 | 78.0% |
-| caching off, each question 4 times inside the 6 req/s stable trace | 200 | 78.0% |
-| LRU, each question 4 times inside the 12 req/s stable trace | 200 | 77.5% |
+| caching off, one question at a time | 50 | 82.0% (78.0%) |
+| LRU, one at a time (questions 2-5 of each article hit) | 50 | 82.0% (78.0%) |
+| caching off, each question 4 times inside the 6 req/s stable trace | 200 | 82.0% (78.0%) |
+| LRU, each question 4 times inside the 12 req/s stable trace | 200 | 81.5% (77.5%) |
 
 Accuracy is the same in all four conditions (one answer out of 200 apart), although under load
 only about 30% of QA outputs are identical to the reference: the answer comes in the first
@@ -68,3 +71,7 @@ of each article is the miss), so they are not a like-for-like comparison. Mixed 
 the QA documents (each asked 20 times in 300 s) are rarely hot enough to stay cached under LRU:
 31 of 200 QA requests hit. The scoring is strict ("Yes, No" for "yes or no" counts as wrong) but
 the same in every condition.
+
+Other models (Phase 7.6): `build_qa_set.py --model <hf id> --qa-out eval/qa_squad_n50_<key>.json`
+builds the same kind of set with that model's tokenizer (the questions can differ slightly,
+because the 1,024-token cut depends on the tokenizer); `scripts/xmodel.py report` scores them.

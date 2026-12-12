@@ -1,0 +1,4 @@
+run                                  QA requests  accuracy     hit acc (n)    miss acc (n)
+qa_mix_r7_s0_lru_rep0_20261212-1010          200     86.5%       92.3 (52)      84.5 (148)
+qa_mix_r7_s0_ours_rep0_20261212-101          200     86.0%       87.7 (57)      85.3 (143)
+correct = a gold answer appears in the first non-empty line of the output, cut at the first end-of-sequence token (SQuAD normalization)

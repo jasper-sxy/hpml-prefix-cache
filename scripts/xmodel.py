@@ -222,12 +222,23 @@ def main_cfg(key, stable, oneoff):
           f"SLO {slo['slo_ttft_ms']} / {slo['slo_tpot_ms']} ms; SQuAD", runs, d)
 
 
+def qa_cell(score_output):
+    """'LRU / ours' accuracy from eval/score_qa.py's output (runs qa_mix_..._lru / _ours)."""
+    acc = {}
+    for line in score_output.splitlines():
+        parts = line.split()
+        if parts and parts[0].startswith("qa_mix") and len(parts) > 2:
+            acc["ours" if "_ours_" in parts[0] else "lru"] = parts[2]
+    return f"{acc.get('lru', '-')} / {acc.get('ours', '-')}"
+
+
 def report(keys):
     """Per model: the Phase 7 tables and figures for its main runs, SQuAD accuracy; then one
     cross-model table with Qwen2.5-3B (Phase 7) as the first row."""
     rows = []
     p7 = json.load(open("results/tables/phase7/phase7.json"))["peaks"]
-    qwen3b = {"name": "Qwen2.5-3B (Phase 7)", "kv": 36.0, "w": 6.2, "slo": "300 / 35", "peaks": p7, "qa": "78.0% / 78.0%"}
+    qwen3b = {"name": "Qwen2.5-3B (Phase 7)", "kv": 36.0, "w": 6.2, "slo": "300 / 35", "peaks": p7,
+              "qa": qa_cell(open("results/tables/phase7/qa_accuracy.txt").read())}
     rows.append(qwen3b)
     names = {"llama3b": "Llama-3.2-3B", "phi4mini": "Phi-4-mini (3.8B)", "qwen7b": "Qwen2.5-7B"}
     for k in keys:
@@ -241,17 +252,12 @@ def report(keys):
         qa = subprocess.run([sys.executable, "eval/score_qa.py", "--qa", f"eval/qa_squad_n50_{k}.json", exp],
                             capture_output=True, text=True).stdout
         open(f"{t}/qa_accuracy.txt", "w").write(qa)
-        acc = {}
-        for line in qa.splitlines():
-            parts = line.split()
-            if parts and parts[0].startswith("qa_mix") and len(parts) > 2:
-                acc["ours" if "_ours_" in parts[0] else "lru"] = parts[2]
         m = json.load(open(f"results/tables/xmodel/{k}_model.json"))
         slo = json.load(open(f"results/tables/xmodel/{k}_slo.json"))
         rows.append({"name": names.get(k, k), "kv": m["kv_kb_per_token"], "w": m["weights_gb"],
                      "slo": f"{slo['slo_ttft_ms']} / {slo['slo_tpot_ms']}",
                      "peaks": json.load(open(f"{t}/phase7.json"))["peaks"],
-                     "qa": f"{acc.get('lru', '-')} / {acc.get('ours', '-')}"})
+                     "qa": qa_cell(qa)})
 
     def cell(pk, scen):
         try:

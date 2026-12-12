@@ -6,6 +6,8 @@ our vLLM fork, ranks cached blocks by a decayed count of how often requests ask 
 half-life), and keeps the blocks that waiting requests need until last. On held-out traces it
 raises peak goodput by 2.3-4.1% over LRU in every scenario and on every trace (6-14% in
 overload), at +67 us of CPU per scheduler step and with unchanged answer accuracy (Phase 7).
+The gain holds on three more models, Llama-3.2-3B, Phi-4-mini and Qwen2.5-7B: +3.0-6.7% peak
+goodput, again on every trace (Phase 7.6).
 
 ## Status
 - [x] Phase 1: vLLM running with a capped KV cache; prefix-cache smoke test passed
@@ -22,8 +24,8 @@ overload), at +67 us of CPU per scheduler step and with unchanged answer accurac
       baselines (segmented LRU, S3-FIFO); every GPU run matches the simulator block by block;
       vLLM tests, answer quality and CPU cost checked; first comparison under load
 - [x] Phase 7: held-out experiments, 233 GPU runs on test traces (3 seeds, paired): peak
-      goodput, drift guardrails, GPU ablation, caching off, SQuAD; cross-model validation not
-      done (one model)
+      goodput, drift guardrails, GPU ablation, caching off, SQuAD; cross-model validation
+      (7.6): LRU against ours on Llama-3.2-3B, Phi-4-mini and Qwen2.5-7B, 153 more runs
 - [ ] Phase 8: analysis, demo, report
 
 ## Environment (tested)
@@ -33,7 +35,7 @@ overload), at +67 us of CPU per scheduler step and with unchanged answer accurac
 | vLLM | 0.33.0 (tag `v0.33.0`, commit `4ba787e`), editable install of our fork, see below |
 | PyTorch | 2.14.0+cu130 |
 | Python | 3.12 (conda env `vllm`), plus matplotlib, pyyaml |
-| Model | Qwen/Qwen2.5-3B-Instruct (all phases; no second model was tested) |
+| Model | Qwen/Qwen2.5-3B-Instruct (all phases); Llama-3.2-3B-Instruct, Phi-4-mini-instruct, Qwen2.5-7B-Instruct (Phase 7.6) |
 
 ## Known issues
 - If the system `nvcc` is older than CUDA 12.8, FlashInfer's sampler JIT build fails
@@ -254,13 +256,18 @@ Temperature 0, 64 output tokens, 1600 blocks (`configs/phase3_correctness.yaml`,
 `configs/phase3_qa.yaml`; details in [`eval/README.md`](eval/README.md)). Reference: caching
 off, one request at a time. `client/replay.py` now records every run's generated token IDs.
 
-| Condition | Outputs identical to the reference | SQuAD accuracy (50 questions) |
+| Condition | Outputs identical to the reference | SQuAD accuracy (50 questions)* |
 |---|---|---|
-| caching off, one at a time, run again | 100% | 78.0% |
-| LRU, one at a time | 64% of hits, 100% of misses | 78.0% |
-| caching off, 6 req/s | 61% | 78.0% (200 requests) |
-| LRU, stable, 12 req/s | 61% (hits 62%, misses 60%) | 77.5% (200 requests) |
+| caching off, one at a time, run again | 100% | 82.0% |
+| LRU, one at a time | 64% of hits, 100% of misses | 82.0% |
+| caching off, 6 req/s | 61% | 82.0% (200 requests) |
+| LRU, stable, 12 req/s | 61% (hits 62%, misses 60%) | 81.5% (200 requests) |
 | LRU, 30% one-off, 10 req/s | 60% | - |
+
+\* Scored as fixed in Phase 7.6: each output is cut at the model's first end-of-sequence token
+before scoring (the replay ignores end tokens so that every request produces 64 tokens). The first
+scoring, without the cut, gave 77.5-78% here; all SQuAD numbers in this README use the fixed rule
+(`results/tables/qa_rescored.txt`).
 
 - The reference is exactly reproducible. Reusing cached KV and batching with other requests each
   change about 4 in 10 outputs, almost always as a different but plausible continuation after
@@ -269,7 +276,7 @@ off, one request at a time. `client/replay.py` now records every run's generated
 - Under load, batching dominates: hits and misses match the reference equally often.
 - QA accuracy is unchanged in every condition: the wording changes, the answers do not.
 - Phase 6 criteria for the new policy, on the same traces: identical share not below LRU's (61%,
-  about +-1 point), no more early divergences, SQuAD accuracy about 78%; unit tests of the block
+  about +-1 point), no more early divergences, SQuAD accuracy unchanged; unit tests of the block
   pool remain the main correctness check. Outcome in Phase 6: early divergences and SQuAD
   accuracy met; the identical share is 58-59% for our policy, which one request at a time gives
   exactly LRU's outputs: it hits more often, and a hit itself changes some outputs.
@@ -434,7 +441,7 @@ Correctness:
   With a non-LRU policy selected, the extra failures are tests that read LRU's internal linked
   list (6) or assert LRU's eviction order (1); 4 preemption tests that failed with our first
   version led to the "children never outrank their parents" rule.
-- **Answers**: SQuAD accuracy is 77.5-78% with every policy (78% with caching off). One request
+- **Answers**: SQuAD accuracy is 81.5-82% with every policy (82% with caching off). One request
   at a time, LRU and ours produce identical outputs; reusing cached KV (with any policy) changes
   the exact 64 tokens of about a third of the requests that hit, against recomputing everything,
   so a policy with more hits matches a caching-off reference token for token slightly less
@@ -555,18 +562,58 @@ and the lowest TTFT p99 (677 ms against 733-781 ms).
   before admission, too short for many evictions to hit their blocks (Phase 5.4 measured the wait
   and predicted 0.1 points).
 
-**Answers**: SQuAD accuracy 78.0% with LRU and with ours (the 50 questions of Phases 3.5 and 6.4,
+**Answers**: SQuAD accuracy 82.0% with LRU and with ours (the 50 questions of Phases 3.5 and 6.4,
 200 requests in a 12 req/s mix; `results/tables/phase7/qa_accuracy.txt`).
 
-**Limits**: one model (Qwen2.5-3B) and one GPU; synthetic retrieval-style traces with Zipf
+**Limits**: one GPU, and models of 3-8B (Phase 7.6 adds three); synthetic retrieval-style traces with Zipf
 popularity, which favour frequency (multi-turn chat traces were not tested); three traces per
 condition, enough for the paired differences above but not for small effects such as decay's
 goodput gain; peak goodput is read off a sweep with 1 request/s steps.
 
+### Phase 7.6: other models
+Does the gain carry over to models with a different cost per miss, KV size and speed? LRU
+against ours on three more models, with the Phase 7 design: 1600 blocks, test traces, 3 seeds,
+both policies on the same traces ([`scripts/xmodel.py`](scripts/xmodel.py), `configs/xmodel_*`,
+`results/tables/xmodel/`). The documents, seeds and block count are the same, so every model
+faces the same block access pattern; what differs is the cost of a miss, the KV size per token
+and the decode speed. Each model therefore gets its own SLO, by the Phase 3.1 rule (3x the
+low-load, caching-off median, TTFT rounded up to 50 ms and TPOT to 5 ms, which gives 300 / 35 ms
+for Qwen2.5-3B), and its own rates around where LRU saturates (a sweep on dev traces).
+
+- **Checks first**: with the event log on, LRU and ours replayed block by block in the simulator
+  are IDENTICAL on all three models (6/6 runs), and the simulator's prediction of ours' hit rate
+  from the LRU log is within 0.1 points of the measured one. Phi-4-mini and Qwen2.5-7B declare a
+  `sliding_window` far above our 4096-token context; vLLM treats them as full attention.
+
+| Model | KV per token | Weights | SLO TTFT / TPOT | Scenario | Peak goodput LRU -> ours (req/s) | Change (traces ahead) | Token hit rate LRU -> ours | SQuAD LRU / ours |
+|---|---|---|---|---|---|---|---|---|
+| Qwen2.5-3B (Phase 7) | 36 KB | 6.2 GB | 300 / 35 ms | stable | 13.16 -> 13.66 | +3.8 ± 0.9% (3/3) | 57.4% -> 62.8% | 82.0% / 82.0% |
+| | | | | 30% one-off | 9.13 -> 9.51 | +4.1 ± 0.6% (3/3) | 31.7% -> 39.2% | |
+| Llama-3.2-3B | 112 KB | 6.4 GB | 300 / 35 ms | stable | 12.01 -> 12.81 | +6.7 ± 2.8% (3/3) | 57.4% -> 62.3% | 86.0% / 86.0% |
+| | | | | 30% one-off | 8.15 -> 8.58 | +5.3 ± 0.8% (3/3) | 31.6% -> 40.6% | |
+| Phi-4-mini (3.8B) | 128 KB | 7.7 GB | 350 / 45 ms | stable | 9.77 -> 10.17 | +4.1 ± 1.8% (3/3) | 58.5% -> 62.3% | 94.0% / 94.0% |
+| | | | | 30% one-off | 6.89 -> 7.27 | +5.5 ± 0.4% (3/3) | 32.3% -> 39.8% | |
+| Qwen2.5-7B | 56 KB | 15.2 GB | 650 / 75 ms | stable | 6.60 -> 6.80 | +3.0 ± 0.7% (3/3) | 57.7% -> 61.6% | 86.5% / 86.0% |
+| | | | | 30% one-off | 4.49 -> 4.68 | +4.1 ± 1.1% (3/3) | 31.5% -> 38.6% | |
+
+Rates: Llama stable 12 / 14 / 16, one-off 8 / 9 / 10; Phi-4-mini 10 / 11 / 12 and 6 / 7 / 8 / 9
+(9 added because the peak sat at 8); Qwen2.5-7B 7 / 8 / 9 and 4 / 5 / 6 req/s. Every peak lies
+inside its sweep (where it is at the lowest rate, a lower rate cannot give more goodput than its
+own rate).
+
+- **The gain carries over**: on all four models and both scenarios ours raises peak goodput by
+  3.0-6.7%, on every trace; the hit-rate gain (4-9 points) is about the same on every model.
+- **The same pattern with load**: the gap widens in overload, e.g. Llama stable 16 req/s 7.83 ->
+  9.47 req/s, Phi-4-mini one-off 9 req/s 4.53 -> 5.40, Qwen2.5-7B stable 9 req/s 2.75 -> 3.69.
+- The gains are somewhat larger on the two models with the largest KV per token (Llama, Phi),
+  where decoding many requests is most expensive, but four models are too few to call it a trend.
+- **Answers**: within each model LRU and ours score the same or one request apart. Absolute
+  accuracy is not comparable across models (raw completion without chat template).
+
 ## Repository layout
 | Path | Content | Phase |
 |---|---|---|
-| `scripts/` | server launch script, prefix-cache smoke test; Phase 7 run matrix | 1, 7 |
+| `scripts/` | server launch script, prefix-cache smoke test; Phase 7 run matrix; other models | 1, 7 |
 | `workload/` | document pool, question templates, trace generator (dev and test splits) | 2, 7 |
 | `client/` | replay client, metrics, timeline plot, experiment runner, W&B uploader | 2 |
 | `configs/` | experiment configs (YAML) | 2+ |

@@ -49,7 +49,7 @@ Policies over cache sizes of 1-33 M tokens ([tables](../results/tables/realtrace
 
 | Trace | Ours (df30i) vs LRU | Best fixed half-life | Segmented LRU 75% / S3-FIFO |
 |---|---|---|---|
-| conversation | +0.6 to -0.1 points; closes at most 4% of the LRU-to-Belady gap | 300 s: +6.2 points at 1.5 M tokens (30% of the gap), below LRU at 16 M | up to +4.2 (S3-FIFO) at small caches, down to -7.9 (SLRU) at 3 M |
+| conversation | +0.6 to -0.1 points; closes at most 4% of the LRU-to-Belady gap | 300 s: +6.2 points at 1.5 M tokens (30% of the gap), below LRU at 16 M | up to +4.2 (S3-FIFO) at small caches, down to -7.9 (SLRU) at 6 M |
 | toolagent | +0.4 to 0.0 points; at most 7% | 300 s: +4.2 points at 1.5 M (29%), below LRU at 16 M | up to +2.9 / down to -6.0 |
 | synthetic | -0.7 to +0.6 points | no half-life is consistently better than LRU | -1.8 to +2.7 |
 
@@ -58,7 +58,7 @@ Policies over cache sizes of 1-33 M tokens ([tables](../results/tables/realtrace
 - On the real traces our policy is never much worse than LRU, but it is almost never better
   either (on our synthetic traces it closed 55% of the gap, Phase 5.3).
 - The half-life that works best depends on the trace and the cache size: around 300 s for
-  small caches on conversation and toolagent, while at 8-16 M tokens long half-lives fall
+  small caches on conversation and toolagent, while at 4-16 M tokens long half-lives (600-1,800 s) fall
   below LRU. No single fixed value is safe everywhere.
 - Segmented LRU and S3-FIFO help at the smallest caches and lose up to 8 points at mid sizes.
 

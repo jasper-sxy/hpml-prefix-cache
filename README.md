@@ -9,6 +9,8 @@ overload), at +67 us of CPU per scheduler step and with unchanged answer accurac
 The gain holds on three more models, Llama-3.2-3B, Phi-4-mini and Qwen2.5-7B: +3.0-6.7% peak
 goodput, again on every trace (Phase 7.6).
 
+[Supplementary GPU experiments](results/supplement/README.md) cover burst traffic, drift, serial output agreement and scheduler CPU time.
+
 ## Status
 - [x] Phase 1: vLLM running with a capped KV cache; prefix-cache smoke test passed
 - [x] Phase 2: document pool, trace generator, replay client, metrics, server sampling,

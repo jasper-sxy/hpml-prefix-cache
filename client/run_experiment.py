@@ -45,6 +45,7 @@ DEFAULTS = {
     "extra_server_args": [],
     "env": {},
     "event_log": False,  # Phase 4: KV_EVENT_LOG=<run_dir>/kv_events.tsv
+    "scheduler_timing": False,  # Phase 8 opt-in, requires the separate fork patch
     "startup_timeout_s": 900,
 }
 
@@ -78,6 +79,10 @@ def server_env(c, run_dir=None):
         env["KV_EVENT_LOG"] = os.path.join(os.path.abspath(run_dir), "kv_events.tsv")
     else:
         env.pop("KV_EVENT_LOG", None)  # never inherit it from the shell by accident
+    if c.get("scheduler_timing") and run_dir:
+        env["KV_SCHED_TIMING_LOG"] = os.path.join(os.path.abspath(run_dir), "scheduler_timing.tsv")
+    else:
+        env.pop("KV_SCHED_TIMING_LOG", None)
     return env
 
 

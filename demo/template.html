@@ -1,0 +1,508 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prefix-cache eviction demo</title>
+<style>
+:root {
+  color-scheme: light;
+  --plane: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink2: #666666;
+  --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,0.10);
+  --s-lru: #257de0; --s-ours: #f47230; --s-slru: #00b894; --s-s3fifo: #f2a600;
+  --s-ours_lfu: #ee7fac; --s-ours_noqueue: #008a17; --s-off: #8a8a8a; --heat: #6a4ce2;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) {
+    color-scheme: dark;
+    --plane: #0b0b0b; --surface: #191919; --ink: #efefef; --ink2: #9c9c9c;
+    --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10);
+    --s-lru: #338ced; --s-ours: #e76624; --s-slru: #00a888; --s-s3fifo: #d28e05;
+    --s-ours_lfu: #e24d8b; --s-ours_noqueue: #0aac23; --s-off: #7d7d7d; --heat: #9887ef;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --plane: #0b0b0b; --surface: #191919; --ink: #efefef; --ink2: #9c9c9c;
+  --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10);
+  --s-lru: #338ced; --s-ours: #e76624; --s-slru: #00a888; --s-s3fifo: #d28e05;
+  --s-ours_lfu: #e24d8b; --s-ours_noqueue: #0aac23; --s-off: #7d7d7d; --heat: #9887ef;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--plane); color: var(--ink);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 1180px; margin: 0 auto; padding: 24px 20px 48px; }
+h1 { font-size: 22px; font-weight: 650; margin: 0 0 4px; }
+h2 { font-size: 16px; font-weight: 650; margin: 32px 0 4px; }
+h3 { font-size: 13px; font-weight: 600; margin: 0; }
+p { margin: 0; }
+.sub, .note { color: var(--ink2); }
+.note { font-size: 12px; margin-top: 2px; }
+.controls { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; margin: 18px 0 10px; }
+.controls label { color: var(--ink2); font-size: 12px; display: flex; align-items: center; gap: 6px; }
+select, button { font: inherit; color: var(--ink); background: var(--surface);
+  border: 1px solid var(--axis); border-radius: 6px; padding: 5px 10px; }
+button { cursor: pointer; min-width: 76px; font-weight: 600; }
+button:hover, select:hover { border-color: var(--ink2); }
+.scrub { flex: 1 1 260px; display: flex; align-items: center; gap: 10px; }
+.scrub input { flex: 1; accent-color: var(--ink2); }
+.clock { font-variant-numeric: tabular-nums; min-width: 84px; text-align: right; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; color: var(--ink2); margin: 0 0 12px; }
+.key { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 12px; height: 12px; border-radius: 3px; flex: none; }
+.ln { width: 14px; height: 0; border-top: 2px solid; flex: none; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+.tile h3 { min-height: 2.9em; }
+.tile .rows { margin-top: 8px; display: grid; grid-template-columns: auto 1fr auto; gap: 2px 8px; align-items: center; }
+.tile .name { color: var(--ink2); font-size: 12px; }
+.tile .val { font-size: 22px; font-weight: 600; text-align: right; }
+.tile .delta { margin-top: 6px; font-size: 12px; color: var(--ink2); min-height: 17px; }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(440px, 1fr)); gap: 12px; margin-top: 12px; }
+.maps { display: flex; flex-wrap: wrap; gap: 20px; margin-top: 10px; }
+.maps > div { flex: 1 1 320px; min-width: 0; }
+svg { display: block; width: 100%; height: auto; overflow: visible; }
+svg text { fill: var(--ink2); font-size: 11px; font-variant-numeric: tabular-nums; }
+svg text.val { fill: var(--ink); font-weight: 600; }
+svg.map text { font-size: 8.5px; }
+.scale { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink2); margin-top: 10px; flex-wrap: wrap; }
+.scale .ramp { width: 120px; height: 10px; border-radius: 3px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--heat) 10%, var(--surface)), var(--heat)); }
+.scale .empty { width: 12px; height: 10px; border: 1px solid var(--axis); border-radius: 3px; }
+table { border-collapse: collapse; width: 100%; font-size: 12px; margin-top: 10px; }
+th, td { text-align: right; padding: 4px 8px; border-bottom: 1px solid var(--grid); font-variant-numeric: tabular-nums; white-space: nowrap; }
+th { color: var(--ink2); font-weight: 600; }
+th:first-child, td:first-child, th.l, td.l { text-align: left; }
+.scroll { overflow-x: auto; }
+details { margin-top: 12px; }
+summary { cursor: pointer; color: var(--ink2); font-size: 13px; }
+.tip { position: fixed; z-index: 10; pointer-events: none; background: var(--surface); color: var(--ink);
+  border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 12px;
+  box-shadow: 0 4px 16px rgba(0,0,0,0.18); max-width: 300px; }
+.tip .t { color: var(--ink2); margin-bottom: 4px; }
+.tip .r { display: flex; align-items: center; gap: 6px; }
+.tip b { font-weight: 650; }
+.tip .n { color: var(--ink2); }
+footer { margin-top: 28px; color: var(--ink2); font-size: 12px; }
+footer code { font-size: 11px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Prefix-cache eviction in vLLM: LRU against our policy</h1>
+  <p class="sub" id="sub"></p>
+
+  <div class="controls">
+    <label>Scenario <select id="scenario"></select></label>
+    <label>Trace <select id="trace"></select></label>
+    <button id="play" type="button">Play</button>
+    <label>Speed <select id="speed"><option value="8">8x</option><option value="16" selected>16x</option><option value="32">32x</option><option value="64">64x</option></select></label>
+    <div class="scrub"><input id="time" type="range" min="0" step="1" aria-label="Time in the run, seconds"><span class="clock" id="clock"></span></div>
+  </div>
+  <div class="legend" id="legend"></div>
+
+  <section class="tiles" id="tiles"></section>
+  <p class="note" id="tilenote"></p>
+  <section class="grid2" id="charts"></section>
+
+  <h2>Which documents are served from the cache</h2>
+  <p class="sub" id="mapsub"></p>
+  <section class="card" style="margin-top:10px">
+    <div class="maps" id="maps"></div>
+    <div class="scale"><span class="empty"></span> no requests <span class="ramp" style="margin-left:10px"></span> 0% to 100% of the document's prompt tokens read from the cache</div>
+  </section>
+  <section class="card" style="margin-top:12px">
+    <h3>Token hit rate by document popularity</h3>
+    <p class="note" id="bandnote"></p>
+    <div id="bands" style="max-width:760px;margin-top:8px"></div>
+  </section>
+
+  <details><summary>Table view of this run pair</summary><div class="scroll" id="tableview"></div></details>
+
+  <div id="summary"></div>
+  <footer id="foot"></footer>
+</main>
+<div class="tip" id="tip" hidden></div>
+<script id="demo-data" type="application/json">__DEMO_DATA__</script>
+<script>
+"use strict";
+const DATA = JSON.parse(document.getElementById("demo-data").textContent);
+const W = DATA.win_s;
+const NS = "http://www.w3.org/2000/svg";
+const $ = id => document.getElementById(id);
+const state = { g: 0, s: 0, T: 0, playing: false, last: 0 };
+let view = null;  // everything derived from the current selection
+
+function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const k in attrs || {}) { if (k === "text") e.textContent = attrs[k]; else e.setAttribute(k, attrs[k]); }
+  for (const c of kids) e.append(c);
+  return e;
+}
+function s(tag, attrs, text) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs || {}) e.setAttribute(k, attrs[k]);
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+const col = p => `var(--s-${p})`;
+const f1 = v => v == null ? "-" : v.toFixed(1);
+const signed = (v, d) => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(d);
+
+function ticks(lo, hi, n) {
+  const span = hi - lo || 1, raw = span / n, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(m => m >= raw);
+  const a = Math.floor(lo / step) * step, out = [];
+  for (let v = a; v < hi + step * 0.999; v += step) out.push(+v.toFixed(6));
+  return out;
+}
+
+// ---- tooltip ------------------------------------------------------------------------------
+const tip = $("tip");
+function showTip(ev, title, rows) {
+  tip.replaceChildren(h("div", { class: "t", text: title }));
+  for (const r of rows) {
+    const line = h("div", { class: "r" });
+    if (r.color) { const k = h("span", { class: "ln" }); k.style.borderColor = r.color; line.append(k); }
+    line.append(h("b", { text: r.value }), h("span", { class: "n", text: r.name }));
+    tip.append(line);
+  }
+  tip.hidden = false;
+  const b = tip.getBoundingClientRect();
+  let x = ev.clientX + 14, y = ev.clientY + 14;
+  if (x + b.width > innerWidth - 8) x = ev.clientX - b.width - 14;
+  if (y + b.height > innerHeight - 8) y = ev.clientY - b.height - 14;
+  tip.style.left = Math.max(8, x) + "px"; tip.style.top = Math.max(8, y) + "px";
+}
+const hideTip = () => { tip.hidden = true; };
+
+// ---- derived series -----------------------------------------------------------------------
+function prefix(a) { const c = [0]; for (const v of a) c.push(c[c.length - 1] + v); return c; }
+function derive(run, S) {
+  const cA = prefix(run.arr), cM = prefix(run.met), cC = prefix(run.cached), cP = prefix(run.prompt);
+  const cF = prefix(run.inflight), cK = run.kv ? prefix(run.kv.map(v => v || 0)) : null;
+  const hit = [], miss = [], load = [];
+  for (let t = 1; t <= S; t++) {
+    const a = Math.max(0, t - W), n = cA[t] - cA[a], p = cP[t] - cP[a];
+    hit.push(p ? 100 * (cC[t] - cC[a]) / p : null);
+    miss.push(n ? 100 * (1 - (cM[t] - cM[a]) / n) : null);
+    load.push(((cK || cF)[t] - (cK || cF)[a]) / (t - a));
+  }
+  return { cA, cM, cC, cP, hit, miss, load };
+}
+
+const CHARTS = [
+  { title: "Prompt tokens served from the cache", unit: "%", get: r => r.d.hit, fmt: v => v.toFixed(1) + "%" },
+  { title: "TTFT p99", unit: "ms", get: r => r.p99roll, fmt: v => Math.round(v) + " ms", zero: true,
+    ref: g => ({ v: g.slo.ttft, label: "SLO " + g.slo.ttft + " ms" }) },
+  { title: "Requests missing the SLO", unit: "% of arrivals", get: r => r.d.miss, fmt: v => v.toFixed(1) + "%", zero: true },
+  { title: null, unit: null, get: r => r.d.load, fmt: v => v.toFixed(1), zero: true },
+];
+
+// ---- line chart ---------------------------------------------------------------------------
+function lineChart(host, spec, g, runs, S) {
+  const VW = 560, VH = 210, L = 46, R = 14, Tp = 16, B = 24;
+  const series = runs.map(r => ({ run: r, vals: spec.get(r) }));
+  let lo = Infinity, hi = -Infinity;
+  for (const se of series) for (const v of se.vals) if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  const ref = spec.ref ? spec.ref(g) : null;
+  if (ref) hi = Math.max(hi, ref.v);
+  if (spec.zero) lo = 0;
+  if (!(hi > lo)) hi = lo + 1;
+  const tk = ticks(lo, hi, 4); lo = tk[0]; hi = tk[tk.length - 1];
+  const X = t => L + (VW - L - R) * t / S, Y = v => Tp + (VH - Tp - B) * (1 - (v - lo) / (hi - lo));
+  const svg = s("svg", { viewBox: `0 0 ${VW} ${VH}`, role: "img", "aria-label": spec.title });
+  for (const v of tk) {
+    svg.append(s("line", { x1: L, x2: VW - R, y1: Y(v), y2: Y(v), stroke: v === lo ? "var(--axis)" : "var(--grid)", "stroke-width": 1 }));
+    svg.append(s("text", { x: L - 6, y: Y(v) + 4, "text-anchor": "end" }, String(v)));
+  }
+  for (let t = 0; t <= S; t += 60) svg.append(s("text", { x: X(t), y: VH - 6, "text-anchor": "middle" }, t + " s"));
+  if (g.event) {
+    svg.append(s("line", { x1: X(g.event.t), x2: X(g.event.t), y1: Tp - 4, y2: VH - B, stroke: "var(--ink2)", "stroke-width": 1.5, "stroke-dasharray": "6 4" }));
+    svg.append(s("text", { x: X(g.event.t) + 5, y: Tp - 6 }, g.event.label + ", " + g.event.t + " s"));
+  }
+  if (ref) {
+    svg.append(s("line", { x1: L, x2: VW - R, y1: Y(ref.v), y2: Y(ref.v), stroke: "var(--ink2)", "stroke-width": 1.5, "stroke-dasharray": "6 4" }));
+    svg.append(s("text", { x: L + 4, y: Y(ref.v) - 5 }, ref.label));
+  }
+  const cross = s("line", { y1: Tp, y2: VH - B, stroke: "var(--ink2)", "stroke-width": 1, visibility: "hidden" });
+  svg.append(cross);
+  const marks = series.map(se => {
+    const path = s("path", { fill: "none", stroke: col(se.run.policy), "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" });
+    const dot = s("circle", { r: 4, fill: col(se.run.policy), stroke: "var(--surface)", "stroke-width": 2, visibility: "hidden" });
+    svg.append(path); return { se, path, dot };
+  });
+  for (const m of marks) svg.append(m.dot);
+  const hitbox = s("rect", { x: L, y: Tp, width: VW - L - R, height: VH - Tp - B, fill: "transparent" });
+  svg.append(hitbox);
+  hitbox.addEventListener("pointermove", ev => {
+    const b = svg.getBoundingClientRect(), n = Math.floor(state.T);
+    if (n < 1) return;
+    const t = Math.min(n, Math.max(1, Math.round(((ev.clientX - b.left) / b.width * VW - L) / (VW - L - R) * S)));
+    cross.setAttribute("x1", X(t)); cross.setAttribute("x2", X(t)); cross.setAttribute("visibility", "visible");
+    showTip(ev, `${spec.title}: ${Math.max(0, t - W)}-${t} s`, series.map(se => ({
+      color: col(se.run.policy), name: se.run.label, value: se.vals[t - 1] == null ? "-" : spec.fmt(se.vals[t - 1]) })));
+  });
+  hitbox.addEventListener("pointerleave", () => { cross.setAttribute("visibility", "hidden"); hideTip(); });
+  host.append(svg);
+  return n => {
+    for (const m of marks) {
+      let d = "", pen = false, last = null;
+      for (let t = 1; t <= n; t++) {
+        const v = m.se.vals[t - 1];
+        if (v == null) { pen = false; continue; }
+        d += (pen ? "L" : "M") + X(t).toFixed(1) + " " + Y(v).toFixed(1); pen = true; last = [X(t), Y(v)];
+      }
+      m.path.setAttribute("d", d);
+      if (last) { m.dot.setAttribute("cx", last[0]); m.dot.setAttribute("cy", last[1]); m.dot.setAttribute("visibility", "visible"); }
+      else m.dot.setAttribute("visibility", "hidden");
+    }
+  };
+}
+
+// ---- document map -------------------------------------------------------------------------
+function docMap(host, g, run, S) {
+  const nb = Math.ceil(S / W), rows = g.n_rows, extra = g.bands.some(b => b.lo === rows);
+  const CW = 12, CH = 4, L = 40, Tp = 6, GAP = 12;
+  const VW = L + nb * CW + 14, VH = Tp + rows * CH + (extra ? GAP + 8 : 0) + 20;
+  const yOf = r => Tp + r * CH + (r === rows ? GAP : 0), hOf = r => r === rows ? 8 : CH - 1;
+  const head = h("div", { class: "key", style: "margin-bottom:6px" }, h("span", { class: "sw" }), h("h3", { text: run.label }));
+  head.firstChild.style.background = col(run.policy);
+  const svg = s("svg", { class: "map", viewBox: `0 0 ${VW} ${VH}`, role: "img", "aria-label": "Cache service per document, " + run.label });
+  const cols = [];
+  for (let c = 0; c < nb; c++) {
+    const gcol = s("g");
+    for (let r = 0; r <= rows; r++) {
+      const p = run.heat_p[r * nb + c];
+      if (!p) continue;
+      gcol.append(s("rect", { x: L + c * CW, y: yOf(r), width: CW - 1, height: hOf(r), fill: "var(--heat)",
+        "fill-opacity": (0.1 + 0.9 * run.heat_c[r * nb + c] / p).toFixed(3) }));
+    }
+    svg.append(gcol); cols.push(gcol);
+  }
+  svg.append(s("text", { x: L - 5, y: Tp + 6, "text-anchor": "end" }, "rank 1"));
+  svg.append(s("text", { x: L - 5, y: Tp + rows * CH - 2, "text-anchor": "end" }, "rank " + rows));
+  if (extra) svg.append(s("text", { x: L - 5, y: yOf(rows) + 7, "text-anchor": "end" }, "one-off"));
+  const base = VH - 6;
+  for (let t = 0; t <= S; t += 60) svg.append(s("text", { x: L + t / W * CW, y: base, "text-anchor": "middle" }, t + " s"));
+  if (g.event) svg.append(s("line", { x1: L + g.event.t / W * CW - 0.5, x2: L + g.event.t / W * CW - 0.5, y1: Tp - 4, y2: VH - 18, stroke: "var(--ink2)", "stroke-width": 1.5, "stroke-dasharray": "6 4" }));
+  const box = s("rect", { fill: "none", stroke: "var(--ink)", "stroke-width": 1, visibility: "hidden" });
+  svg.append(box);
+  svg.addEventListener("pointermove", ev => {
+    const b = svg.getBoundingClientRect(), x = (ev.clientX - b.left) / b.width * VW, y = (ev.clientY - b.top) / b.height * VH;
+    const c = Math.floor((x - L) / CW);
+    let r = Math.floor((y - Tp) / CH);
+    if (extra && y >= yOf(rows) - 2) r = rows;
+    if (c < 0 || c >= nb || r < 0 || r > rows || (!extra && r === rows) || c >= shown(state.T, S)) { box.setAttribute("visibility", "hidden"); return hideTip(); }
+    const p = run.heat_p[r * nb + c], cc = run.heat_c[r * nb + c];
+    box.setAttribute("x", L + c * CW - 0.5); box.setAttribute("y", yOf(r) - 0.5);
+    box.setAttribute("width", CW); box.setAttribute("height", hOf(r) + 1); box.setAttribute("visibility", "visible");
+    showTip(ev, `${r === rows ? "One-off documents" : "Document rank " + (r + 1)}, ${c * W}-${(c + 1) * W} s`,
+      [{ color: col(run.policy), name: run.label + (p ? `: ${cc.toLocaleString()} of ${p.toLocaleString()} prompt tokens from the cache` : ": no requests"),
+         value: p ? (100 * cc / p).toFixed(0) + "%" : "-" }]);
+  });
+  svg.addEventListener("pointerleave", () => { box.setAttribute("visibility", "hidden"); hideTip(); });
+  host.append(h("div", {}, head, svg));
+  return n => cols.forEach((gc, c) => gc.setAttribute("visibility", c < n ? "visible" : "hidden"));
+}
+const shown = (T, S) => T >= S ? Math.ceil(S / W) : Math.floor(T / W);  // complete windows only
+
+// ---- hit rate by popularity band ------------------------------------------------------------
+function bandChart(host, g, runs, S) {
+  const nb = Math.ceil(S / W), VW = 720, VH = 220, L = 46, R = 10, Tp = 18, B = 26;
+  const BW = Math.min(24, Math.floor((VW - L - R) / g.bands.length / (runs.length + 1.2)));
+  const Y = v => Tp + (VH - Tp - B) * (1 - v / 100);
+  const svg = s("svg", { viewBox: `0 0 ${VW} ${VH}`, role: "img", "aria-label": "Token hit rate by document popularity" });
+  for (const v of [0, 25, 50, 75, 100]) {
+    svg.append(s("line", { x1: L, x2: VW - R, y1: Y(v), y2: Y(v), stroke: v ? "var(--grid)" : "var(--axis)", "stroke-width": 1 }));
+    svg.append(s("text", { x: L - 6, y: Y(v) + 4, "text-anchor": "end" }, v + "%"));
+  }
+  const slot = (VW - L - R) / g.bands.length, bars = [];
+  g.bands.forEach((band, bi) => {
+    const cx = L + slot * (bi + 0.5), x0 = cx - (runs.length * (BW + 2) - 2) / 2;
+    svg.append(s("text", { x: cx, y: VH - 8, "text-anchor": "middle" }, band.label));
+    runs.forEach((run, ri) => {
+      const x = x0 + ri * (BW + 2);
+      const path = s("path", { fill: col(run.policy) });
+      const lab = s("text", { x: x + BW / 2, "text-anchor": "middle", class: "val" });
+      path.addEventListener("pointermove", ev => showTip(ev, band.label + " documents",
+        [{ color: col(run.policy), name: run.label + " token hit rate", value: path.dataset.v || "-" }]));
+      path.addEventListener("pointerleave", hideTip);
+      svg.append(path, lab); bars.push({ band, run, x, path, lab });
+    });
+  });
+  host.append(svg);
+  return n => {
+    for (const b of bars) {
+      let p = 0, c = 0;
+      for (let r = b.band.lo; r < b.band.hi; r++) for (let k = 0; k < n; k++) { p += b.run.heat_p[r * nb + k]; c += b.run.heat_c[r * nb + k]; }
+      if (!p) { b.path.setAttribute("d", ""); b.lab.textContent = ""; b.path.dataset.v = ""; continue; }
+      const v = 100 * c / p, y = Y(v), y0 = Y(0), rr = Math.min(4, (y0 - y) / 2, BW / 2);
+      b.path.setAttribute("d", `M${b.x} ${y0}V${y + rr}Q${b.x} ${y} ${b.x + rr} ${y}H${b.x + BW - rr}Q${b.x + BW} ${y} ${b.x + BW} ${y + rr}V${y0}Z`);
+      b.lab.setAttribute("y", y - 5); b.lab.textContent = v.toFixed(0); b.path.dataset.v = v.toFixed(1) + "%";
+    }
+  };
+}
+
+// ---- tiles --------------------------------------------------------------------------------
+const TILES = [
+  { label: "Goodput (requests/s meeting the SLO)", get: (r, n, S) => n ? r.d.cM[n] / (n >= S ? r.duration_s : n) : null,
+    fmt: v => v.toFixed(2), delta: (a, b) => signed(100 * (a / b - 1), 1) + "%" },
+  { label: "Requests meeting the SLO", get: (r, n) => r.d.cA[n] ? 100 * r.d.cM[n] / r.d.cA[n] : null,
+    fmt: v => v.toFixed(1) + "%", delta: (a, b) => signed(a - b, 1) + " points" },
+  { label: "Prompt tokens served from the cache", get: (r, n) => r.d.cP[n] ? 100 * r.d.cC[n] / r.d.cP[n] : null,
+    fmt: v => v.toFixed(1) + "%", delta: (a, b) => signed(a - b, 1) + " points" },
+  { label: "TTFT p99", get: (r, n) => n ? r.p99cum[n - 1] : null,
+    fmt: v => Math.round(v) + " ms", delta: (a, b) => signed(a - b, 0) + " ms" },
+];
+function tiles(host, runs, S) {
+  const upd = [];
+  for (const t of TILES) {
+    const rows = h("div", { class: "rows" }), delta = h("div", { class: "delta" });
+    const vals = runs.map(run => {
+      const sw = h("span", { class: "sw" }); sw.style.background = col(run.policy);
+      const v = h("span", { class: "val" });
+      rows.append(sw, h("span", { class: "name", text: run.label }), v);
+      return v;
+    });
+    host.append(h("div", { class: "card tile" }, h("h3", { text: t.label }), rows, delta));
+    upd.push(n => {
+      const x = runs.map(r => t.get(r, n, S));
+      vals.forEach((e, i) => { e.textContent = x[i] == null ? "-" : t.fmt(x[i]); });
+      const a = runs.findIndex(r => r.policy === "ours"), b = runs.findIndex(r => r.policy === "lru");
+      delta.textContent = a >= 0 && b >= 0 && x[a] != null && x[b] != null && x[b] !== 0
+        ? "Ours against LRU: " + t.delta(x[a], x[b]) : "";
+    });
+  }
+  return n => upd.forEach(u => u(n));
+}
+
+// ---- table view, footer, summary ----------------------------------------------------------
+function tableView(host, runs, S) {
+  const top = h("tr", {}, h("th", { text: "Window" })), sub = h("tr", {}, h("th", {}));
+  for (const r of runs) {
+    const th = h("th", { colspan: 4, text: r.label }); th.style.textAlign = "center"; top.append(th);
+    for (const c of ["arrivals", "SLO met", "token hit rate", "TTFT p99 (ms)"]) sub.append(h("th", { text: c }));
+  }
+  const body = h("tbody");
+  for (let t = W; t <= S; t += W) {
+    const tr = h("tr", {}, h("td", { text: `${t - W}-${t} s` }));
+    for (const r of runs) {
+      const n = r.d.cA[t] - r.d.cA[t - W];
+      tr.append(h("td", { text: String(n) }), h("td", { text: n ? f1(100 - r.d.miss[t - 1]) + "%" : "-" }),
+        h("td", { text: r.d.hit[t - 1] == null ? "-" : f1(r.d.hit[t - 1]) + "%" }),
+        h("td", { text: r.p99roll[t - 1] == null ? "-" : String(Math.round(r.p99roll[t - 1])) }));
+    }
+    body.append(tr);
+  }
+  host.replaceChildren(h("table", {}, h("thead", {}, top, sub), body));
+}
+
+function summary(host) {
+  const sm = DATA.summary;
+  if (!sm) return;
+  host.append(h("h2", { text: "Peak goodput on held-out traces: ours against LRU" }),
+    h("p", { class: "sub", text: "Change in peak goodput, mean over 3 test traces, each policy on the same traces (Phases 7 and 7.6). 1,600 KV blocks unless noted." }));
+  const rows = sm.rows, max = ticks(0, Math.max(...rows.map(r => r.change)), 4).pop();
+  const VW = 720, RH = 26, L = 250, R = 60, VH = rows.length * RH + 26;
+  const X = v => L + (VW - L - R) * v / max;
+  const svg = s("svg", { viewBox: `0 0 ${VW} ${VH}`, role: "img", "aria-label": "Change in peak goodput against LRU" });
+  for (const v of ticks(0, max, 4)) {
+    svg.append(s("line", { x1: X(v), x2: X(v), y1: 0, y2: rows.length * RH, stroke: v ? "var(--grid)" : "var(--axis)", "stroke-width": 1 }));
+    svg.append(s("text", { x: X(v), y: VH - 8, "text-anchor": "middle" }, (v ? "+" : "") + v + "%"));
+  }
+  rows.forEach((r, i) => {
+    const y = i * RH + 6, w = X(r.change) - L, rr = Math.min(4, w / 2);
+    svg.append(s("text", { x: L - 8, y: y + 11, "text-anchor": "end" }, r.model + " · " + r.scenario));
+    const bar = s("path", { fill: "var(--s-ours)", d: `M${L} ${y}H${L + w - rr}Q${L + w} ${y} ${L + w} ${y + rr}V${y + 14 - rr}Q${L + w} ${y + 14} ${L + w - rr} ${y + 14}H${L}Z` });
+    const hit = s("rect", { x: L, y: i * RH, width: VW - L, height: RH, fill: "transparent" });
+    hit.addEventListener("pointermove", ev => showTip(ev, r.model + ", " + r.scenario, [
+      { value: `${r.lru.toFixed(2)} → ${r.ours.toFixed(2)} req/s`, name: "peak goodput, LRU to ours" },
+      { value: `+${r.change.toFixed(1)} ± ${r.sd == null ? "-" : r.sd.toFixed(1)}%`, name: "ahead on " + r.ahead + " traces" },
+      { value: `${r.hit_lru.toFixed(1)}% → ${r.hit_ours.toFixed(1)}%`, name: "token hit rate" }]));
+    hit.addEventListener("pointerleave", hideTip);
+    svg.append(bar, s("text", { x: L + w + 6, y: y + 11, class: "val" }, "+" + r.change.toFixed(1) + "%"), hit);
+  });
+  const card = h("section", { class: "card", style: "margin-top:10px" });
+  const wrap = h("div", { style: "max-width:760px" }); wrap.append(svg); card.append(wrap);
+  if (sm.off && sm.lru_stable) card.append(h("p", { class: "note", text:
+    `For scale: with prefix caching off the same server peaks at ${sm.off.toFixed(2)} requests/s; LRU reaches ${sm.lru_stable.toFixed(2)} (Qwen2.5-3B, stable traces).` }));
+  const tb = h("tbody");
+  for (const r of rows) tb.append(h("tr", {}, h("td", { text: r.model }), h("td", { class: "l", text: r.scenario }),
+    h("td", { text: r.lru.toFixed(2) }), h("td", { text: r.ours.toFixed(2) }),
+    h("td", { text: `+${r.change.toFixed(1)} ± ${r.sd == null ? "-" : r.sd.toFixed(1)}%` }), h("td", { text: r.ahead }),
+    h("td", { text: r.hit_lru.toFixed(1) + "%" }), h("td", { text: r.hit_ours.toFixed(1) + "%" })));
+  const head = h("tr", {});
+  ["Model", "Scenario", "LRU (req/s)", "Ours (req/s)", "Change", "Traces ahead", "Hit rate, LRU", "Hit rate, ours"]
+    .forEach((c, i) => head.append(h("th", i === 1 ? { class: "l", text: c } : { text: c })));
+  const det = h("details", {}, h("summary", { text: "Table view" }), h("div", { class: "scroll" }, h("table", {}, h("thead", {}, head), tb)));
+  card.append(det); host.append(card);
+}
+
+// ---- selection and playback ---------------------------------------------------------------
+function select() {
+  const g = DATA.groups[state.g], seed = g.seeds[state.s], S = g.duration;
+  const runs = seed.runs.map(r => Object.assign({}, r, { d: derive(r, S) }));
+  const measured = runs.every(r => r.kv);
+  CHARTS[3].title = measured ? "KV blocks in use by running requests" : "Requests in flight";
+  CHARTS[3].unit = measured ? `of ${g.blocks.toLocaleString()} blocks; the rest is free or cached for reuse` : "sent and not yet finished";
+  const gpu = runs[0].gpu ? runs[0].gpu.replace("NVIDIA GeForce ", "") : null;
+  $("sub").textContent = `Replay of recorded GPU runs${gpu ? " on one " + gpu : ""}: the same trace, server and KV budget for every configuration. ${g.detail}. SLO: TTFT ≤ ${g.slo.ttft} ms and TPOT ≤ ${g.slo.tpot} ms.`;
+  $("legend").replaceChildren(...runs.map(r => { const sw = h("span", { class: "sw" }); sw.style.background = col(r.policy); return h("span", { class: "key" }, sw, r.label); }));
+  const updaters = [];
+  $("tiles").replaceChildren(); updaters.push(tiles($("tiles"), runs, S));
+  $("tilenote").textContent = "Tiles: from the start of the run to the playhead. Charts below: trailing " + W + " s.";
+  $("charts").replaceChildren();
+  for (const spec of CHARTS) {
+    const card = h("div", { class: "card" }, h("h3", { text: spec.title }), h("p", { class: "note", text: spec.unit + ", trailing " + W + " s" }));
+    $("charts").append(card); updaters.push(lineChart(card, spec, g, runs, S));
+  }
+  $("mapsub").textContent = `Each row is a document, most requested on top${g.event && /re-ranked/.test(g.event.label) ? " (ranked before the drift)" : ""}; each column is ${W} s. The stronger the colour, the more of that document's prompt tokens came from the cache.`;
+  $("maps").replaceChildren();
+  const maps = runs.map(r => docMap($("maps"), g, r, S));
+  $("bands").replaceChildren();
+  const bands = bandChart($("bands"), g, runs, S);
+  $("bandnote").textContent = "From the start of the run through the last complete " + W + " s window before the playhead.";
+  tableView($("tableview"), runs, S);
+  $("foot").replaceChildren(h("p", { text: "Runs shown: " }), ...runs.map(r => h("p", {}, h("code", { text: r.name }),
+    ` · ${r.label} · ${r.n.toLocaleString()} requests` + (r.gpu ? " · " + r.gpu : "") + (r.commit ? " · repo " + r.commit : "") + (r.fork ? " · vLLM fork " + r.fork : ""))),
+    h("p", { text: "Every number on this page is read from the runs' per-request records or from the committed result tables; nothing is simulated." }));
+  $("time").max = S;
+  view = { S, render: T => { const n = Math.floor(T); updaters.forEach(u => u(n)); const k = shown(T, S); maps.forEach(m => m(k)); bands(k); } };
+  setTime(S);
+}
+function setTime(T) {
+  state.T = Math.max(0, Math.min(view.S, T));
+  $("time").value = Math.floor(state.T);
+  $("clock").textContent = `${Math.floor(state.T)} / ${view.S} s`;
+  view.render(state.T);
+}
+function frame(now) {
+  if (!state.playing) return;
+  const prev = Math.floor(state.T);
+  state.T = Math.min(view.S, state.T + (now - state.last) / 1000 * +$("speed").value);
+  state.last = now;
+  if (Math.floor(state.T) !== prev) setTime(state.T);
+  if (state.T >= view.S) return stop();
+  requestAnimationFrame(frame);
+}
+function stop() { state.playing = false; $("play").textContent = "Play"; }
+function play() {
+  if (state.T >= view.S) setTime(0);
+  state.playing = true; state.last = performance.now(); $("play").textContent = "Pause";
+  requestAnimationFrame(frame);
+}
+function fillTraces() {
+  $("trace").replaceChildren(...DATA.groups[state.g].seeds.map((x, i) => h("option", { value: i, text: "Trace " + (i + 1) + " (seed " + x.seed + ")" })));
+}
+$("scenario").append(...DATA.groups.map((g, i) => h("option", { value: i, text: g.label })));
+$("scenario").addEventListener("change", e => { stop(); state.g = +e.target.value; state.s = 0; fillTraces(); select(); });
+$("trace").addEventListener("change", e => { stop(); state.s = +e.target.value; select(); });
+$("play").addEventListener("click", () => state.playing ? stop() : play());
+$("time").addEventListener("input", e => { stop(); setTime(+e.target.value); });
+const start = Math.max(0, DATA.groups.findIndex(g => g.event && /re-ranked/.test(g.event.label)));
+state.g = start; $("scenario").value = start;
+fillTraces(); select(); summary($("summary"));
+</script>
+</body>
+</html>

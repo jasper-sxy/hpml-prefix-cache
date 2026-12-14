@@ -1,0 +1,46 @@
+--- a/vllm/v1/core/sched/scheduler.py
++++ b/vllm/v1/core/sched/scheduler.py
+@@ -1,6 +1,7 @@
+ # SPDX-License-Identifier: Apache-2.0
+ # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+ import itertools
++import os
+ import time
+ from collections import defaultdict, deque
+ from collections.abc import Iterable
+@@ -95,6 +96,8 @@
+         include_finished_set: bool = False,
+         log_stats: bool = False,
+     ) -> None:
++        timing_path = os.getenv("KV_SCHED_TIMING_LOG")
++        self._phase8_log = open(timing_path, "x", buffering=1) if timing_path else None
+         self.vllm_config = vllm_config
+         self.scheduler_config = vllm_config.scheduler_config
+         self.cache_config = vllm_config.cache_config
+@@ -699,4 +702,19 @@
+     def schedule(self, throttle_prefills: bool = False) -> SchedulerOutput:
++        log = self._phase8_log
++        if log is None:
++            return self._phase8_schedule(throttle_prefills)
++        wall_start = time.perf_counter_ns()
++        cpu_start = time.thread_time_ns()
++        result = self._phase8_schedule(throttle_prefills)
++        cpu_ns = time.thread_time_ns() - cpu_start
++        wall_ns = time.perf_counter_ns() - wall_start
++        log.write(
++            f"{self.current_step}\t{result.total_num_scheduled_tokens}\t"
++            f"{cpu_ns}\t{wall_ns}\n"
++        )
++        return result
++
++    def _phase8_schedule(self, throttle_prefills: bool = False) -> SchedulerOutput:
+         self.current_step += 1
+         # NOTE(woosuk) on the scheduling algorithm:
+         # There's no "decoding phase" nor "prefill phase" in the scheduler.
+@@ -3326,4 +3344,6 @@
+     def shutdown(self) -> None:
++        if self._phase8_log is not None:
++            self._phase8_log.close()
+         logger.debug_once("[shutdown] Scheduler: start")
+         if self.kv_event_publisher:
+             self.kv_event_publisher.shutdown()

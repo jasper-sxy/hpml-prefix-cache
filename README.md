@@ -621,6 +621,7 @@ own rate).
 | `docs/` | notes for the team (how vLLM evicts prefix-cache blocks) | 4 |
 | `eventlog/` | block event log analysis and overhead check ([README](eventlog/README.md)) | 4 |
 | `eval/` | correctness and quality checks; policy comparison; Phase 7 tables and figures | 3, 6, 7 |
+| `demo/` | dashboard that replays recorded runs side by side, one self-contained HTML page ([README](demo/README.md)) | 8 |
 | `sim/` | offline eviction simulator, policies, sweep and figures; replay checks against vLLM ([README](sim/README.md)) | 5, 6 |
 | `results/` | summary tables and figures (raw runs are not in git) | 3+ |
 | `third_party/vllm/` | our vLLM fork (submodule, branch `prefix-evict` from v0.33.0), installed editable | 4, 6 |

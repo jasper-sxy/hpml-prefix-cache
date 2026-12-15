@@ -16,3 +16,6 @@ nohup.out
 workload/data/
 workload/traces/
 profiling/nsys/
+.venv/
+# real traces (Mooncake) are downloaded by realtrace/download.sh, not committed
+realtrace/data/

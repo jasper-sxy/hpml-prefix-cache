@@ -1,0 +1,86 @@
+{
+  "run_name": "ref_test_off_seq_rep0_20261214-033649",
+  "model": "Qwen/Qwen2.5-3B-Instruct",
+  "gpu": "NVIDIA GeForce RTX 4080 SUPER",
+  "versions": {
+    "vllm": "0.33.0+precompiled",
+    "torch": "2.14.0",
+    "vllm_fork_commit": "f13f857",
+    "model_revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1"
+  },
+  "git_commit": "0e1807c",
+  "config": {
+    "model": "Qwen/Qwen2.5-3B-Instruct",
+    "num_gpu_blocks": 1600,
+    "prefix_caching": false,
+    "policy": "lru",
+    "max_model_len": 4096,
+    "max_num_seqs": 1,
+    "block_size": 16,
+    "seed": 0,
+    "port": 18483,
+    "repeats": 1,
+    "sample_interval": 1.0,
+    "slo_ttft_ms": 300.0,
+    "slo_tpot_ms": 35.0,
+    "extra_server_args": [
+      "--host",
+      "127.0.0.1"
+    ],
+    "env": {},
+    "event_log": false,
+    "startup_timeout_s": 900,
+    "label": "ref_test_off_seq",
+    "trace": "results/raw/phase8_consistency/phase8_test_unique.jsonl"
+  },
+  "started": "2026-12-14 03:36:50",
+  "finished": "2026-12-14 04:42:55",
+  "run": {
+    "n_requests": 2594,
+    "n_ok": 2594,
+    "n_errors": 0,
+    "trace": "results/raw/phase8_consistency/phase8_test_unique.jsonl",
+    "model": "Qwen/Qwen2.5-3B-Instruct",
+    "wall_s": 3890.2148,
+    "min_gap_s": 0.7417000000000001,
+    "max_e2e_ms": 758.016,
+    "serial": true,
+    "overlap_count": 0,
+    "positive_cache_hits": 0
+  },
+  "min_gap_s": 0.7417,
+  "cache_counts": {
+    "0": 2594
+  },
+  "unique_prompts": 2594,
+  "paired_requests": 20082,
+  "reference_sha256": "b186bc7611d9fee9ce3a4925777731753a47a855839dc649400625e9013079fb",
+  "input_trace_sha256": "e3d88d3cc3cbe9104bcde416a4afccf02c28f723cdeeca5ce9385bfdaa5e6fe2",
+  "input_prompts_digest": "b0935d125a2a942db4101142d5ee84b621c82209577959fe3136b099281603a9",
+  "request_hashes": {
+    "results/raw/phase7_a/stable_r12_s1_lru_rep0_20261209-235151": "e15e71d2b56ecc9cb511169d9ebf14cad5e8dc92ffb4d9be85e47ee8d017ed64",
+    "results/raw/phase7_a/stable_r12_s1_ours_rep0_20261210-001102": "bbddff307a3543844d4b3395589faca3dc3f5aa5f0c8cf9ccace218ca90c760a",
+    "results/raw/phase7_a/stable_r12_s2_lru_rep0_20261210-001709": "178af99cbe9ff8a2e88992034d18ce24aa6bf8b8da5c6f8d4db106cd7135aae9",
+    "results/raw/phase7_a/stable_r12_s2_ours_rep0_20261210-003547": "81663a9bd0447c96fa492b5567ef5531b7c698d78d9d34f3bff5ce767f55fb82",
+    "results/raw/phase7_a/stable_r12_s3_lru_rep0_20261210-004159": "ea3f6934863d6a1c4db88306c32831b92c38163e51225de9eb9b9f491cbe744f",
+    "results/raw/phase7_a/stable_r12_s3_ours_rep0_20261210-010026": "a5c8f6ef9149cdc0e5e3033f051834ee655af083d77d64e3ec6582a9f2eca4e8",
+    "results/raw/phase7_b/oneoff30_r10_s1_lru_rep0_20261210-060548": "3cf6db92d8ecff699373373a7dce8577148c27b93fc61ef84753e63b966f46e5",
+    "results/raw/phase7_b/oneoff30_r10_s1_ours_rep0_20261210-062404": "a481cd96a3dfc5b3b68123bf42d3fdcc5761169391a16ceb32249777824eab88",
+    "results/raw/phase7_b/oneoff30_r10_s2_lru_rep0_20261210-063012": "baae7b2abda16b0f48eff25e361bc52d29d9b07d94dcd9af7f2ffcdd24d531b2",
+    "results/raw/phase7_b/oneoff30_r10_s2_ours_rep0_20261210-064821": "c66efe15e2cda4102ba51c2f257772d653ef772bc2ba3e7f05bf9481d2fe521a",
+    "results/raw/phase7_b/oneoff30_r10_s3_lru_rep0_20261210-065427": "c07ee6db84b6107fead5d20de7b9dd53a4bc4f36e4e8bf8cf7001985d0eae9b5",
+    "results/raw/phase7_b/oneoff30_r10_s3_ours_rep0_20261210-071251": "528b29b1c68c35ce66c340a59606f1f81f96a194db8038319b714ae0e068b2fd"
+  },
+  "trace_hashes": {
+    "workload/traces/Qwen__Qwen2.5-3B-Instruct/L1024_a0.9_r12.0_T300_test_s1.jsonl": "aa1642f15a46fe8ac1c7f05e0ff5f848d60c00da7d096a9e4524e896e9d8856f",
+    "workload/traces/Qwen__Qwen2.5-3B-Instruct/L1024_a0.9_r12.0_T300_test_s2.jsonl": "ece88331045d5bf2a13bb0ac815f90f5697fac834a9dca63d3d96315c440dd54",
+    "workload/traces/Qwen__Qwen2.5-3B-Instruct/L1024_a0.9_r12.0_T300_test_s3.jsonl": "d22465ead044e0d76a0d99478fa4989e0debc1cf50aab1a24022776fd5a5bf2e",
+    "workload/traces/Qwen__Qwen2.5-3B-Instruct/L1024_a0.9_r10.0_T300_oneoff0.3_test_s1.jsonl": "abac1c1401c3127cace713d5bd81acfe71debf1df609cfc23f84f3cda307bc8e",
+    "workload/traces/Qwen__Qwen2.5-3B-Instruct/L1024_a0.9_r10.0_T300_oneoff0.3_test_s2.jsonl": "547c7026d325e8121733a70ba3055a89e7640936d861866db2db7e1afe3d3c69",
+    "workload/traces/Qwen__Qwen2.5-3B-Instruct/L1024_a0.9_r10.0_T300_oneoff0.3_test_s3.jsonl": "abed74d13c375f04c58f4c9a4d9af9bd451f0025301a0fcb86d589df6c916470"
+  },
+  "eos": [
+    151645,
+    151643
+  ]
+}

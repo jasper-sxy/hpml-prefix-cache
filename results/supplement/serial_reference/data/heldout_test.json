@@ -1,0 +1,330 @@
+{
+  "reference": "results/raw/phase8_consistency/ref_test_off_seq_rep0_20261214-033649",
+  "paired_changes": {
+    "stable_r12": {
+      "delta_identical_pp": {
+        "mean": 0.7414969500030443,
+        "sd": 0.8807953883344517
+      },
+      "delta_early_pp": {
+        "mean": 0.13604778524182773,
+        "sd": 0.20337662156560835
+      }
+    },
+    "oneoff30_r10": {
+      "delta_identical_pp": {
+        "mean": -0.8881752932774584,
+        "sd": 1.1121460798877878
+      },
+      "delta_early_pp": {
+        "mean": -0.32113013019118347,
+        "sd": 0.46988537834381716
+      }
+    }
+  },
+  "runs": {
+    "stable_r12_s1": {
+      "dirs": {
+        "lru": "results/raw/phase7_a/stable_r12_s1_lru_rep0_20261209-235151",
+        "ours": "results/raw/phase7_a/stable_r12_s1_ours_rep0_20261210-001102"
+      },
+      "df_vs_lru": {
+        "n": 3709,
+        "identical": 2334,
+        "early": 108,
+        "identical_pct": 62.92801294149366,
+        "early_pct": 2.9118360744135887,
+        "early_among_mismatches_pct": 7.8545454545454545,
+        "first_diff_index_median": 35
+      },
+      "lru_vs_ref": {
+        "n": 3709,
+        "identical": 2247,
+        "early": 127,
+        "identical_pct": 60.582367214882716,
+        "early_pct": 3.4241035319493123,
+        "early_among_mismatches_pct": 8.68673050615595,
+        "first_diff_index_median": 28.5
+      },
+      "df_vs_ref": {
+        "n": 3709,
+        "identical": 2311,
+        "early": 124,
+        "identical_pct": 62.307899703424106,
+        "early_pct": 3.343219196548935,
+        "early_among_mismatches_pct": 8.869814020028612,
+        "first_diff_index_median": 27.0
+      },
+      "delta_identical_pp": 1.7255324885413899,
+      "delta_early_pp": -0.08088433540037743
+    },
+    "stable_r12_s2": {
+      "dirs": {
+        "lru": "results/raw/phase7_a/stable_r12_s2_lru_rep0_20261210-001709",
+        "ours": "results/raw/phase7_a/stable_r12_s2_ours_rep0_20261210-003547"
+      },
+      "df_vs_lru": {
+        "n": 3601,
+        "identical": 2436,
+        "early": 155,
+        "identical_pct": 67.64787559011386,
+        "early_pct": 4.30435990002777,
+        "early_among_mismatches_pct": 13.304721030042918,
+        "first_diff_index_median": 33
+      },
+      "lru_vs_ref": {
+        "n": 3601,
+        "identical": 2256,
+        "early": 222,
+        "identical_pct": 62.649264093307416,
+        "early_pct": 6.164954179394613,
+        "early_among_mismatches_pct": 16.50557620817844,
+        "first_diff_index_median": 28
+      },
+      "df_vs_ref": {
+        "n": 3601,
+        "identical": 2273,
+        "early": 228,
+        "identical_pct": 63.12135517911691,
+        "early_pct": 6.331574562621494,
+        "early_among_mismatches_pct": 17.16867469879518,
+        "first_diff_index_median": 28.0
+      },
+      "delta_identical_pp": 0.4720910858094953,
+      "delta_early_pp": 0.16662038322688133
+    },
+    "stable_r12_s3": {
+      "dirs": {
+        "lru": "results/raw/phase7_a/stable_r12_s3_lru_rep0_20261210-004159",
+        "ours": "results/raw/phase7_a/stable_r12_s3_ours_rep0_20261210-010026"
+      },
+      "df_vs_lru": {
+        "n": 3722,
+        "identical": 2371,
+        "early": 128,
+        "identical_pct": 63.70231058570661,
+        "early_pct": 3.4390112842557765,
+        "early_among_mismatches_pct": 9.474463360473724,
+        "first_diff_index_median": 35
+      },
+      "lru_vs_ref": {
+        "n": 3722,
+        "identical": 2286,
+        "early": 248,
+        "identical_pct": 61.41859215475551,
+        "early_pct": 6.6630843632455665,
+        "early_among_mismatches_pct": 17.270194986072422,
+        "first_diff_index_median": 29.0
+      },
+      "df_vs_ref": {
+        "n": 3722,
+        "identical": 2287,
+        "early": 260,
+        "identical_pct": 61.445459430413756,
+        "early_pct": 6.985491671144546,
+        "early_among_mismatches_pct": 18.118466898954704,
+        "first_diff_index_median": 29
+      },
+      "delta_identical_pp": 0.026867275658247536,
+      "delta_early_pp": 0.3224073078989793
+    },
+    "oneoff30_r10_s1": {
+      "dirs": {
+        "lru": "results/raw/phase7_b/oneoff30_r10_s1_lru_rep0_20261210-060548",
+        "ours": "results/raw/phase7_b/oneoff30_r10_s1_ours_rep0_20261210-062404"
+      },
+      "df_vs_lru": {
+        "n": 3036,
+        "identical": 1976,
+        "early": 74,
+        "identical_pct": 65.08563899868248,
+        "early_pct": 2.437417654808959,
+        "early_among_mismatches_pct": 6.981132075471698,
+        "first_diff_index_median": 35.0
+      },
+      "lru_vs_ref": {
+        "n": 3036,
+        "identical": 1902,
+        "early": 108,
+        "identical_pct": 62.648221343873516,
+        "early_pct": 3.5573122529644268,
+        "early_among_mismatches_pct": 9.523809523809524,
+        "first_diff_index_median": 32.0
+      },
+      "df_vs_ref": {
+        "n": 3036,
+        "identical": 1914,
+        "early": 111,
+        "identical_pct": 63.04347826086956,
+        "early_pct": 3.656126482213439,
+        "early_among_mismatches_pct": 9.893048128342246,
+        "first_diff_index_median": 31.5
+      },
+      "delta_identical_pp": 0.3952569169960469,
+      "delta_early_pp": 0.09881422924901218
+    },
+    "oneoff30_r10_s2": {
+      "dirs": {
+        "lru": "results/raw/phase7_b/oneoff30_r10_s2_lru_rep0_20261210-063012",
+        "ours": "results/raw/phase7_b/oneoff30_r10_s2_ours_rep0_20261210-064821"
+      },
+      "df_vs_lru": {
+        "n": 2997,
+        "identical": 2063,
+        "early": 102,
+        "identical_pct": 68.8355021688355,
+        "early_pct": 3.4034034034034035,
+        "early_among_mismatches_pct": 10.920770877944326,
+        "first_diff_index_median": 35.0
+      },
+      "lru_vs_ref": {
+        "n": 2997,
+        "identical": 1946,
+        "early": 132,
+        "identical_pct": 64.9315982649316,
+        "early_pct": 4.404404404404405,
+        "early_among_mismatches_pct": 12.559467174119886,
+        "first_diff_index_median": 32
+      },
+      "df_vs_ref": {
+        "n": 2997,
+        "identical": 1899,
+        "early": 125,
+        "identical_pct": 63.36336336336336,
+        "early_pct": 4.170837504170837,
+        "early_among_mismatches_pct": 11.384335154826958,
+        "first_diff_index_median": 32.0
+      },
+      "delta_identical_pp": -1.568234901568232,
+      "delta_early_pp": -0.2335669002335674
+    },
+    "oneoff30_r10_s3": {
+      "dirs": {
+        "lru": "results/raw/phase7_b/oneoff30_r10_s3_lru_rep0_20261210-065427",
+        "ours": "results/raw/phase7_b/oneoff30_r10_s3_ours_rep0_20261210-071251"
+      },
+      "df_vs_lru": {
+        "n": 3017,
+        "identical": 1890,
+        "early": 94,
+        "identical_pct": 62.64501160092807,
+        "early_pct": 3.1156778256546236,
+        "early_among_mismatches_pct": 8.34072759538598,
+        "first_diff_index_median": 35
+      },
+      "lru_vs_ref": {
+        "n": 3017,
+        "identical": 1905,
+        "early": 154,
+        "identical_pct": 63.14219423268147,
+        "early_pct": 5.104408352668213,
+        "early_among_mismatches_pct": 13.848920863309353,
+        "first_diff_index_median": 32.0
+      },
+      "df_vs_ref": {
+        "n": 3017,
+        "identical": 1860,
+        "early": 129,
+        "identical_pct": 61.65064633742128,
+        "early_pct": 4.275770633079218,
+        "early_among_mismatches_pct": 11.1495246326707,
+        "first_diff_index_median": 33
+      },
+      "delta_identical_pp": -1.4915478952601902,
+      "delta_early_pp": -0.8286377195889951
+    }
+  },
+  "versions": {
+    "reference": {
+      "vllm": "0.33.0+precompiled",
+      "torch": "2.14.0",
+      "vllm_fork_commit": "f13f857",
+      "model_revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1",
+      "gpu": "NVIDIA GeForce RTX 4080 SUPER"
+    },
+    "stable_r12_s1_lru": {
+      "vllm": "0.33.0+precompiled",
+      "torch": "2.14.0",
+      "vllm_fork_commit": "f13f857",
+      "model_revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1",
+      "gpu": "NVIDIA GeForce RTX 4080 SUPER"
+    },
+    "stable_r12_s1_ours": {
+      "vllm": "0.33.0+precompiled",
+      "torch": "2.14.0",
+      "vllm_fork_commit": "f13f857",
+      "model_revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1",
+      "gpu": "NVIDIA GeForce RTX 4080 SUPER"
+    },
+    "stable_r12_s2_lru": {
+      "vllm": "0.33.0+precompiled",
+      "torch": "2.14.0",
+      "vllm_fork_commit": "f13f857",
+      "model_revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1",
+      "gpu": "NVIDIA GeForce RTX 4080 SUPER"
+    },
+    "stable_r12_s2_ours": {
+      "vllm": "0.33.0+precompiled",
+      "torch": "2.14.0",
+      "vllm_fork_commit": "f13f857",
+      "model_revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1",
+      "gpu": "NVIDIA GeForce RTX 4080 SUPER"
+    },
+    "stable_r12_s3_lru": {
+      "vllm": "0.33.0+precompiled",
+      "torch": "2.14.0",
+      "vllm_fork_commit": "f13f857",
+      "model_revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1",
+      "gpu": "NVIDIA GeForce RTX 4080 SUPER"
+    },
+    "stable_r12_s3_ours": {
+      "vllm": "0.33.0+precompiled",
+      "torch": "2.14.0",
+      "vllm_fork_commit": "f13f857",
+      "model_revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1",
+      "gpu": "NVIDIA GeForce RTX 4080 SUPER"
+    },
+    "oneoff30_r10_s1_lru": {
+      "vllm": "0.33.0+precompiled",
+      "torch": "2.14.0",
+      "vllm_fork_commit": "f13f857",
+      "model_revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1",
+      "gpu": "NVIDIA GeForce RTX 4080 SUPER"
+    },
+    "oneoff30_r10_s1_ours": {
+      "vllm": "0.33.0+precompiled",
+      "torch": "2.14.0",
+      "vllm_fork_commit": "f13f857",
+      "model_revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1",
+      "gpu": "NVIDIA GeForce RTX 4080 SUPER"
+    },
+    "oneoff30_r10_s2_lru": {
+      "vllm": "0.33.0+precompiled",
+      "torch": "2.14.0",
+      "vllm_fork_commit": "f13f857",
+      "model_revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1",
+      "gpu": "NVIDIA GeForce RTX 4080 SUPER"
+    },
+    "oneoff30_r10_s2_ours": {
+      "vllm": "0.33.0+precompiled",
+      "torch": "2.14.0",
+      "vllm_fork_commit": "f13f857",
+      "model_revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1",
+      "gpu": "NVIDIA GeForce RTX 4080 SUPER"
+    },
+    "oneoff30_r10_s3_lru": {
+      "vllm": "0.33.0+precompiled",
+      "torch": "2.14.0",
+      "vllm_fork_commit": "f13f857",
+      "model_revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1",
+      "gpu": "NVIDIA GeForce RTX 4080 SUPER"
+    },
+    "oneoff30_r10_s3_ours": {
+      "vllm": "0.33.0+precompiled",
+      "torch": "2.14.0",
+      "vllm_fork_commit": "f13f857",
+      "model_revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1",
+      "gpu": "NVIDIA GeForce RTX 4080 SUPER"
+    }
+  }
+}

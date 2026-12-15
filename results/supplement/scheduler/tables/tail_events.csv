@@ -1,0 +1,12 @@
+﻿label,step,scope,tokens,sequences,new,resumed,cpu_us,wall_us
+stable_r12_s1_ours,5156,admission_or_multi,1115,23,5,0,9559.028,9820.853
+stable_r12_s1_ours,5205,admission_or_multi,1069,26,2,0,9057.605,9235.697
+stable_r12_s1_ours,6835,admission_or_multi,2048,13,5,0,10278.166,11820.999
+stable_r12_s1_ours,16568,admission_or_multi,1142,31,6,0,9074.367,9211.052
+stable_r12_s1_ours,17242,admission_or_multi,1114,17,7,0,10339.082,11658.917
+stable_r12_s2_ours,9742,admission_or_multi,2048,26,5,0,10455.744,10682.975
+stable_r12_s3_ours,3262,admission_or_multi,1105,15,5,0,10002.964,10241.458
+stable_r12_s3_ours,5060,admission_or_multi,2048,20,3,0,10128.931,10430.798
+stable_r12_s3_ours,16071,admission_or_multi,56,21,3,0,9408.783,9740.341
+stable_r12_s3_ours,16118,admission_or_multi,1122,26,5,0,9210.229,9389.481
+stable_r12_s3_ours,17205,admission_or_multi,2048,23,3,0,8505.36,10048.981

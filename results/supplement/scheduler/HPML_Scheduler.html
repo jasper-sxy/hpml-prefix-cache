@@ -1,0 +1,65 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HPML · Scheduler CPU Overhead</title>
+<style>
+*{box-sizing:border-box}body{background:#f3f6f6;color:#162e47;margin:0;font:15px/1.7 'Segoe UI','Microsoft YaHei',sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1150px;margin:25px auto;padding:30px 42px;background:white;border-top:5px solid #086a65}
+.kicker{color:#006e66;font-size:12px;letter-spacing:2px;font-weight:bold}
+h1{font-size:29px;line-height:1.45;margin:7px 0 10px}h2{font-size:21px;margin:24px 0 10px}p{margin:8px 0}
+.small,footer{font-size:13px;color:#50657b}.finding{padding:13px 17px;border-left:4px solid #0a7567;background:#eff8f5;margin:16px 0}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);border-top:1px solid #d9e4ea;border-bottom:1px solid #d9e4ea;padding:16px 0;margin:18px 0}
+.stats div{padding:0 12px}.stats div+div{border-left:1px solid #d9e4ea}.stats b{font-size:27px;color:#04665b;font-weight:650}.stats span{display:block}
+.scroll{overflow:auto}table{border-collapse:collapse;width:100%;font-size:14px;white-space:nowrap}th,td{padding:8px 9px;border-bottom:1px solid #dde5e9;text-align:right}
+th:first-child,td:first-child{text-align:left}th{background:#edf3f6;color:#3d5568;font-size:13px}tr:hover{background:#f4fafa}
+.arrow{color:#8193a0}details{margin-top:16px}summary{color:#185d84;font-weight:600;cursor:pointer;margin-bottom:7px}
+.plot{border:1px solid #dce7e9;border-radius:6px;margin:12px 0;padding:14px 18px}.tools{display:flex;gap:14px;justify-content:space-between;flex-wrap:wrap}
+svg{display:block;width:100%;height:auto;min-width:540px}input{width:100%;accent-color:#067669}.lru{color:#284e92}.df{color:#ae4a24}footer{margin-top:18px;border-top:1px solid #dce7e9;padding-top:14px}
+@media(max-width:770px){main{margin:0;padding:17px 14px}.stats{grid-template-columns:1fr;gap:12px}.stats div+div{border-left:0}.stats div{padding:0}.stats b{font-size:24px}h1{font-size:24px}h2{font-size:19px}}
+@media print{body{background:white}main{margin:0;padding:0;border:none}.scroll{overflow:visible}table,th,td{font-size:9px;padding:5px}table,.plot,.stats{break-inside:avoid}h2,summary{break-after:avoid}input{display:none}*{print-color-adjust:exact}}
+</style></head><body><main><div class="kicker">HPML　/　LIVE SCHEDULER　/　QWEN 2.5 · 3B</div>
+<h1>DF 的调度开销是否在 CPU 时间预算内？</h1>
+<p class="small">稳定负载 12 req/s　·　3 个配对种子　·　6 次独立 GPU 运行　·　22,064 次成功请求　·　104,554 个活跃调度步</p>
+<div class="finding">在稳定负载 12 req/s 下，DF 满足中期报告估算的解码步平均开销预算。统一批次大小分布后，三个种子的平均增量分别为 22.1、31.4 和 39.4 微秒。新增耗时主要集中在接入或调度多个 token 的步骤，需要关注少数峰值。</div>
+<div class="stats"><div><span>中期报告估算的解码步余量</span><b>约 9 ms</b><span class="small">GPU 13.0 ms，CPU 3.7 ms</span></div>
+<div><span>活跃调度步平均 CPU 增量</span><b>+0.117 ms</b><span class="small">所有调度了 token 的步骤</span></div>
+<div><span>统一批次分布后解码步的平均增量</span><b>+0.031 ms</b><span class="small">约为 9 ms 的 0.34%</span></div></div>
+<h2>调度线程的 CPU 时间</h2>
+<p>单位为毫秒，每一步计量 Scheduler.schedule 方法主体的执行时间。差值为 DF 减 LRU。两种策略的调度步数和批次组成不同，因此先逐轮计算均值和分位数，再对三个种子等权平均。</p>
+<div class="scroll"><table><thead><tr><th>步骤类型</th><th>均值 LRU → DF</th><th>均值差</th><th>中位数 LRU → DF</th><th>p99 LRU → DF</th><th>p99 差</th></tr></thead><tbody><tr><td>全部活跃步</td><td>0.797 <span class="arrow">→</span> 0.914</td><td>+0.117</td><td>0.681 <span class="arrow">→</span> 0.679</td><td>2.513 <span class="arrow">→</span> 3.999</td><td>+1.485</td></tr><tr><td>单 token 解码步（近似）</td><td>0.668 <span class="arrow">→</span> 0.658</td><td>−0.011</td><td>0.603 <span class="arrow">→</span> 0.595</td><td>1.680 <span class="arrow">→</span> 1.631</td><td>−0.049</td></tr><tr><td>其余活跃步</td><td>1.358 <span class="arrow">→</span> 2.149</td><td>+0.790</td><td>1.238 <span class="arrow">→</span> 1.950</td><td>3.309 <span class="arrow">→</span> 5.734</td><td>+2.425</td></tr></tbody></table></div>
+<p class="small">近似解码步要求该步没有新接入或恢复的请求，且每条已调度请求对应一个 token。其余活跃步包括接入、恢复及多 token 调度。p99 差是两个分位数之差，无法代表逐步额外开销的 p99。</p>
+<details><summary>查看包含线程等待在内的实际经过时间（ms）</summary><div class="scroll"><table><thead><tr><th>步骤类型</th><th>均值 LRU → DF</th><th>均值差</th><th>中位数 LRU → DF</th><th>p99 LRU → DF</th><th>p99 差</th></tr></thead><tbody><tr><td>全部活跃步</td><td>0.802 <span class="arrow">→</span> 0.921</td><td>+0.119</td><td>0.687 <span class="arrow">→</span> 0.684</td><td>2.523 <span class="arrow">→</span> 4.013</td><td>+1.490</td></tr><tr><td>单 token 解码步（近似）</td><td>0.673 <span class="arrow">→</span> 0.662</td><td>−0.011</td><td>0.608 <span class="arrow">→</span> 0.600</td><td>1.688 <span class="arrow">→</span> 1.638</td><td>−0.050</td></tr><tr><td>其余活跃步</td><td>1.364 <span class="arrow">→</span> 2.163</td><td>+0.799</td><td>1.244 <span class="arrow">→</span> 1.957</td><td>3.323 <span class="arrow">→</span> 5.990</td><td>+2.667</td></tr></tbody></table></div></details>
+<h2>批次大小对解码步的影响</h2>
+<p>当每一步调度的请求数不同时，直接比较均值会同时反映批次组成和策略开销。按同一个批次大小分布加权后，LRU 和 DF 分别为 0.648 和 0.679 ms。下表展示三个种子的原始差与调整后差值，单位均为毫秒。</p>
+<div class="scroll"><table><thead><tr><th>种子</th><th>先运行</th><th>全部活跃步 LRU → DF</th><th>活跃步差</th><th>解码步原始差</th><th>同批次分布 LRU → DF</th><th>调整后差值</th></tr></thead><tbody><tr><td>1</td><td>LRU</td><td>0.804 <span class="arrow">→</span> 0.913</td><td>+0.109</td><td>−0.021</td><td>0.651 <span class="arrow">→</span> 0.673</td><td>+0.022</td></tr><tr><td>2</td><td>DF</td><td>0.776 <span class="arrow">→</span> 0.888</td><td>+0.112</td><td>−0.010</td><td>0.634 <span class="arrow">→</span> 0.665</td><td>+0.031</td></tr><tr><td>3</td><td>LRU</td><td>0.811 <span class="arrow">→</span> 0.942</td><td>+0.132</td><td>−0.001</td><td>0.659 <span class="arrow">→</span> 0.698</td><td>+0.039</td></tr></tbody></table></div>
+<p class="small">在每个种子内，只保留两种策略都观察到的批次大小，按两侧频率的平均值为它们赋予相同权重。各轮保留的近似解码步不低于 99.95%。此项补充分析只控制批次大小，仍可能受缓存状态与队列历史影响。</p>
+<div class="plot"><div class="tools"><strong>同批次大小下的平均线程 CPU 时间</strong><span id="readout"></span></div>
+<div class="scroll"><svg id="chart" viewBox="0 0 960 230" role="img" aria-label="LRU 与 DF 的解码步耗时随批次大小变化"></svg></div>
+<input type="range" id="size" min="0" value="0" aria-label="选择解码步批次大小">
+<p class="small">拖动选择每步调度的请求数。图中只展示每个种子、每种策略都有至少 30 个观测步骤的批次大小。表中统计使用所有共同出现的批次大小。</p></div>
+<h2>长尾与预算的边界</h2>
+<p>DF 在 54,764 个活跃步中有 10 步的线程 CPU 总耗时超过 9 ms，其中 0 步属于近似解码步，10 步属于其余活跃步。9 ms 估计的是解码阶段可供新增逻辑使用的余量，不能把调度总耗时超过 9 ms 的次数直接当作新增开销超预算的次数。</p>
+<div class="scroll"><table><thead><tr><th>步骤类型</th><th>策略</th><th>步数</th><th>CPU 超 9 ms</th><th>最长 CPU · ms</th><th>经过时间超 9 ms</th><th>最长经过时间 · ms</th></tr></thead><tbody><tr><td>单 token 解码步（近似）</td><td>LRU</td><td>40,508</td><td>0</td><td>7.648</td><td>0</td><td>7.831</td></tr><tr><td>单 token 解码步（近似）</td><td>DF</td><td>45,342</td><td>0</td><td>6.411</td><td>0</td><td>6.679</td></tr><tr><td>其余活跃步</td><td>LRU</td><td>9,282</td><td>0</td><td>6.591</td><td>0</td><td>6.993</td></tr><tr><td>其余活跃步</td><td>DF</td><td>9,422</td><td>10</td><td>10.456</td><td>11</td><td>11.821</td></tr><tr><td>全部活跃步</td><td>LRU</td><td>49,790</td><td>0</td><td>7.648</td><td>0</td><td>7.831</td></tr><tr><td>全部活跃步</td><td>DF</td><td>54,764</td><td>10</td><td>10.456</td><td>11</td><td>11.821</td></tr></tbody></table></div>
+<details><summary>查看每次运行的请求、步数与抢占记录</summary><div class="scroll"><table><thead><tr><th>种子</th><th>策略</th><th>请求数</th><th>全部调用</th><th>活跃步</th><th>近似解码步</th><th>抢占事件</th><th>发送延迟 p99 · ms</th></tr></thead><tbody><tr><td>1</td><td>LRU</td><td>3,709</td><td>16,439</td><td>16,437</td><td>13,324</td><td>15</td><td>2.65</td></tr><tr><td>1</td><td>DF</td><td>3,709</td><td>18,145</td><td>18,143</td><td>14,977</td><td>2</td><td>2.66</td></tr><tr><td>2</td><td>DF</td><td>3,601</td><td>18,671</td><td>18,669</td><td>15,594</td><td>1</td><td>2.19</td></tr><tr><td>2</td><td>LRU</td><td>3,601</td><td>16,937</td><td>16,935</td><td>13,874</td><td>1</td><td>3.1</td></tr><tr><td>3</td><td>LRU</td><td>3,722</td><td>16,420</td><td>16,418</td><td>13,310</td><td>9</td><td>2.82</td></tr><tr><td>3</td><td>DF</td><td>3,722</td><td>17,954</td><td>17,952</td><td>14,771</td><td>3</td><td>2.56</td></tr></tbody></table></div></details>
+<h2>测量条件</h2>
+<p>使用 Qwen2.5-3B-Instruct、BF16、1,600 个缓存块、每块 16 token、1,024 token 文档前缀、64 个输出 token。每个测试种子使用同一条 300 秒轨迹。种子 2 先运行 DF，其余先运行 LRU。DF 半衰期为 30 秒，开启队列保护和继承。</p>
+<p>两个策略使用同一份计时代码。线程 CPU 时间用 thread_time_ns 记录，实际经过时间用 perf_counter_ns 记录。日志写入发生在计时结束后，仍可能影响下一步。这些计时不涵盖调度器之外的引擎工作、其他线程或 GPU 执行。</p>
+<p>9 ms 来自中期报告对同类负载下解码步的估算，本轮没有重新测量整个引擎的 CPU 与 GPU 重叠。固定负载和三个种子的结果适用于这一组实验条件。</p>
+<footer>Intel(R) Xeon(R) Platinum 8352V CPU @ 2.10GHz　·　NVIDIA GeForce RTX 4080 SUPER　·　项目 0e1807c　·　vLLM f13f857</footer>
+</main><script>const points=[[2, 0.24040279344666665, 0.28133204258333333], [3, 0.29547740509333337, 0.32408369024333333], [4, 0.34684561073, 0.3743203394266667], [5, 0.3743648474133333, 0.4111481280966667], [6, 0.42028460277333335, 0.4378682198733333], [7, 0.4440964720166667, 0.47454792530333334], [8, 0.48093660101, 0.5066200071266667], [9, 0.5181083126066667, 0.5464510913699999], [10, 0.5315919946233333, 0.57604008029], [11, 0.5852807512566667, 0.6052928938133333], [12, 0.6158555515666667, 0.6500920035633334], [13, 0.63576944643, 0.6649164442933334], [14, 0.66762415929, 0.6924450701633333], [15, 0.7004618299400001, 0.71706990224], [16, 0.7354005791266667, 0.7677953887700001], [17, 0.7801062930266667, 0.7954553924633334], [18, 0.8095480491100001, 0.84187591025], [19, 0.8470808236499999, 0.8664196846666666], [20, 0.8727862049533334, 0.9114823783066667], [21, 0.9078150653, 0.9264162418866666], [22, 0.9285534102466667, 0.9894412270533334], [23, 0.9958260803266666, 1.0110401518799998], [24, 0.9670485854699999, 1.0044286035833334], [25, 1.00133315153, 1.0663522060233332], [26, 1.0661787753133334, 1.1000110279800002], [27, 1.12660538437, 1.2594444232066666], [28, 1.1446860254266666, 1.20613408641]];
+const bar=document.getElementById('size'),pic=document.getElementById('chart');
+bar.max=points.length-1;bar.value=Math.floor(points.length/2);
+const low=points[0][0], high=points[points.length-1][0],axisMax=Math.ceil(Math.max(...points.map(p=>Math.max(p[1],p[2])))*5)/5;
+function show(){
+ let p=points[Number(bar.value)],x=n=>58+864*(n-low)/(high-low),y=t=>196-t*174/axisMax,d='';
+ for(let i=0;i<=4;i++){
+ let v=axisMax*i/4;d+=`<path d="M58 ${y(v)}H922" stroke="#d6e2e9"/><text x="47" y="${y(v)+5}" font-size="14" text-anchor="end" fill="#4c6172">${v.toFixed(2)}</text>`;
+ }
+ for(let i=0;i<points.length;i+=Math.ceil(points.length/12))d+=`<text x="${x(points[i][0])}" y="219" font-size="14" text-anchor="middle" fill="#4c6172">${points[i][0]}</text>`;
+ d+=`<path d="M${x(p[0])} 14V196" stroke="#8295a3" stroke-dasharray="3 4"/>`;
+ for(let m of [1,2]){
+ let color=m===1?'#284e92':'#b15129';
+ d+=`<polyline points="${points.map(r=>x(r[0])+','+y(r[m])).join(' ')}" fill="none" stroke="${color}" stroke-width="2.5"/><circle cx="${x(p[0])}" cy="${y(p[m])}" fill="${color}" r="4"/>`;
+ }
+ pic.innerHTML=d;document.getElementById('readout').innerHTML=`每步 ${p[0]} 个请求　<b class="lru">LRU ${p[1].toFixed(3)} ms</b>　<b class="df">DF ${p[2].toFixed(3)} ms</b>`
+}
+bar.addEventListener('input',show);show();
+</script></body></html>

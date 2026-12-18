@@ -262,8 +262,6 @@ Further material: [experiment log](docs/experiment_log.md), [production traces i
 
 ## 9. AI Use Disclosure
 
-> **TODO (team):** check and complete this block; the same block goes in the appendix of the report.
-
 **Did your team use any AI tool in this project?**
 
 - [ ] No, we did not use any AI tool.
